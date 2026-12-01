@@ -780,6 +780,56 @@
     return best;
   }
 
+  // ---------------------------------------------------------------- grading a drive
+
+  function letterFor(pct) { return pct >= 90 ? 'A' : pct >= 80 ? 'B' : pct >= 70 ? 'C' : pct >= 60 ? 'D' : 'F'; }
+
+  /**
+   * How closely you followed the coaching. Call push() every update with the time (ms),
+   * your speed, the guide() result, measured acceleration (mph/s) and whether the
+   * hard-acceleration warning is on. Time while stopped isn't graded.
+   *   on      within 2 mph of the goal (green)
+   *   follow  doing what it asked: easing up to the goal or easing off toward it,
+   *           sagging on a climb, rolling downhill, holding before a turn
+   *   slow    below the goal and not building speed
+   *   fast    above the goal and not easing off
+   *   hard    accelerating harder than the warning allows
+   */
+  function gradeTracker() {
+    const G = { secs: { on: 0, follow: 0, slow: 0, fast: 0, hard: 0 }, hardEvents: 0, wasHard: false, lastT: null };
+    G.push = (tMs, speed, g, accel, hard) => {
+      const dt = G.lastT == null ? 0 : Math.min(5, (tMs - G.lastT) / 1000);
+      G.lastT = tMs;
+      if (hard && !G.wasHard) G.hardEvents++;
+      G.wasHard = !!hard;
+      if (!(dt > 0) || !g || speed < 3) return;
+      let cat;
+      if (hard) cat = 'hard';
+      else if (g.state === 'on') cat = 'on';
+      else if (g.state === 'hold') cat = 'follow';
+      else if (g.state === 'under') cat = accel != null && accel > 0.3 ? 'follow' : 'slow';
+      else cat = accel != null && accel < -0.3 ? 'follow' : 'fast';
+      G.secs[cat] += dt;
+    };
+    G.result = () => {
+      const s = G.secs, total = s.on + s.follow + s.slow + s.fast + s.hard;
+      if (total < 60) return { pct: null, letter: null, graded: total, secs: Object.assign({}, s), hardEvents: G.hardEvents };
+      const pct = Math.round((s.on + s.follow) / total * 100);
+      return { pct, letter: letterFor(pct), graded: Math.round(total), secs: Object.assign({}, s), hardEvents: G.hardEvents };
+    };
+    return G;
+  }
+
+  /** Average mpg over drives, weighted by distance (total miles ÷ total gallons). */
+  function mpgAverage(drives) {
+    let mi = 0, gal = 0, n = 0;
+    for (const d of drives || []) {
+      if (!(d.mpg > 0) || !(d.mi > 0)) continue;
+      mi += d.mi; gal += d.mi / d.mpg; n++;
+    }
+    return n ? { mpg: mi / gal, n, mi } : null;
+  }
+
   // ---------------------------------------------------------------- saving routes compactly
 
   const SRC = { posted: 'p', est: 'e' }, SRC_BACK = { p: 'posted', e: 'est' };
@@ -835,7 +885,7 @@
     slowSpeedFor, fmtDist, fmtGrade, suggest, speedState, stepSpeed, speedCap, guide, accelFrom,
     routeFromPoints, routeNodeIds, buildSignals, nextSignal, stopTracker,
     minuteOfDay, isWeekend, passTime, lightWait, typicalSpeed, routeEstimate, recommend, splitPoint, liveCompare,
-    packRoute, unpackRoute, fmtSec, seeded, FULL_TRIPS, MIN_TRIPS,
+    packRoute, unpackRoute, fmtSec, seeded, FULL_TRIPS, MIN_TRIPS, gradeTracker, letterFor, mpgAverage,
     SLOW_CUE_M, STEP_SECS
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

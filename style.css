@@ -223,6 +223,20 @@ h2.sub { color: var(--muted); font-weight: 600; margin-top: 22px; }
 .filebtn { display: inline-flex; align-items: center; justify-content: center; position: relative; overflow: hidden; cursor: pointer; }
 .filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
+/* ------------------------------------------------------------ end-of-drive sheet + drive log */
+.drivelog > h2 { font-size: 17px; margin: 18px 2px 6px; }
+.drivelog .note { margin: 0 2px 4px; }
+.grade { display: flex; align-items: center; gap: 16px; margin: 6px 0 12px; }
+.grade > b { font-size: 72px; line-height: 1; font-weight: 800; min-width: 64px; text-align: center; }
+.grade span { display: block; font-size: 18px; font-weight: 700; }
+.grade small { display: block; color: var(--muted); font-size: 13px; line-height: 1.4; margin-top: 4px; }
+.fields3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.fields3 .field { margin-bottom: 4px; }
+.fields3 .field input { font-variant-numeric: tabular-nums; padding: 0 10px; }
+.fields3 .field small { display: block; font-size: 12px; font-weight: 500; margin-top: 3px; }
+.fine-tip { color: var(--muted); font-size: 13px; margin: 6px 0 4px; }
+#endSheet .sheet-card { max-height: 92vh; overflow-y: auto; }
+
 /* ------------------------------------------------------------ drive extras */
 .lightpill {
   align-self: center; margin-top: 8px; min-height: 52px; padding: 0 22px; border-radius: 26px;

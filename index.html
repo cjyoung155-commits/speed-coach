@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 <title>Speed Coach</title>
 </head>
 <body>
@@ -36,6 +36,13 @@
     <p id="myRoutesEmpty" class="note">Record the drives you make a lot, like each way you go to work. Speed Coach logs your stops at lights and learns which route spends the least time at them at each time of day.</p>
     <div id="groups"></div>
     <button id="recordBtn" class="btn ghost rec-btn" type="button"><span class="dot" aria-hidden="true"></span> Record a new route</button>
+  </section>
+
+  <section id="driveLog" class="drivelog" hidden>
+    <h2>Drive log</h2>
+    <p id="logSummary" class="note"></p>
+    <ul id="logList" class="rlist"></ul>
+    <button id="logMore" class="btn ghost" type="button" hidden>Show more</button>
   </section>
 
   <h2 class="sub">Go somewhere else</h2>
@@ -174,6 +181,32 @@
   </div>
 </main>
 
+<!-- ============================== END-OF-DRIVE SHEET ============================== -->
+<div id="endSheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="esTitle">
+    <p class="eyebrow" id="esWhen"></p>
+    <h2 id="esTitle">Drive summary</h2>
+    <div class="grade">
+      <b id="esLetter">–</b>
+      <div><span id="esPct"></span><small id="esBreak"></small></div>
+    </div>
+    <p id="esTrip" class="note" hidden></p>
+    <div id="esFields">
+      <p class="note">From your truck's trip display:</p>
+      <div class="fields3">
+        <label class="field">Distance<input id="esMi" type="text" inputmode="decimal" autocomplete="off"><small>miles</small></label>
+        <label class="field">Average<input id="esMpg" type="text" inputmode="decimal" autocomplete="off" placeholder="mpg"><small>mpg</small></label>
+        <label class="field">Odometer<input id="esOdo" type="text" inputmode="numeric" autocomplete="off"><small>miles</small></label>
+      </div>
+      <p class="fine-tip">Reset the truck's trip meter when you start a drive so its average mpg covers just this drive.</p>
+    </div>
+    <p id="esStatus" class="status" role="status" aria-live="polite"></p>
+    <button id="esSave" class="btn primary" type="button">Save to drive log</button>
+    <button id="esSkip" class="btn ghost" type="button">Skip the numbers</button>
+    <button id="esDelete" class="btn ghost danger" type="button" hidden>Delete this drive</button>
+  </div>
+</div>
+
 <!-- ============================== SAVE SHEET ============================== -->
 <div id="saveSheet" class="sheet" hidden>
   <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="svTitle">
@@ -187,7 +220,7 @@
   </div>
 </div>
 
-<script src="core.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="core.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

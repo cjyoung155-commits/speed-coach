@@ -41,6 +41,14 @@ Your routes and trips are stored on your phone only. Use **Settings → Back up*
 
 The **light ahead** cue ("Light in 400 ft — be ready to coast") comes from traffic lights on OpenStreetMap. It doesn't know what color the light is.
 
+## End of a drive: grade and truck numbers
+
+When you arrive (or tap **End**), a summary shows your **grade**: the share of moving time you followed the coaching. That counts time on target, easing up or easing off toward the goal, sagging on climbs and rolling downhill. Being below the goal without building speed, being above it without easing off, and hard accelerations count against you. A is 90% and up, B is 80%, C is 70%, D is 60%. Time stopped isn't graded.
+
+Then enter the numbers from your truck's trip display: **distance** (prefilled from GPS), **average mpg**, and **odometer** (prefilled as your last odometer plus this drive). Reset the truck's trip meter at the start of each drive so its average covers just that drive. **Skip the numbers** still keeps the grade.
+
+The **Drive log** lists past drives with mpg, grade, distance and odometer. Tap one to fix a typo or delete it. The log's average mpg is weighted by distance. Once there are enough drives, it compares mpg on B-or-better drives against C-or-below. Each saved route also shows its own average mpg. Test drives show a grade but never save anything.
+
 ## Where the data comes from
 
 All of these are free and need no account or key:

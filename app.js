@@ -351,7 +351,10 @@
     // acceleration warning and the 4-second step speed
     samples: [], accel: null, hard: false, hardCount: 0, step: null,
     // logging stops at lights on a saved route
-    trip: null, tracker: null, alts: [], tip: null, lastTipAt: 0, tripDone: false
+    trip: null, tracker: null, alts: [], tip: null, lastTipAt: 0, tripDone: false,
+    // end-of-drive summary: grade, GPS distance, arrival
+    sid: 0, t0: 0, grader: null, gpsM: 0, lastGood: null, maxD: 0, progD: null, arrivedAt: 0,
+    startLabel: '', switched: false, tripText: ''
   };
 
   async function keepAwake() {
@@ -378,7 +381,9 @@
       override: null, overrideKey: null, offCount: 0, rerouting: false, spokenAt: {}, lastSpeak: 0,
       fixAt: 0, timeScale: sim ? (settings.simX || 1) : 1, dispD: null, lastDraw: 0, scale: {},
       samples: [], accel: null, hard: false, hardCount: 0, step: null,
-      trip: null, tracker: null, alts: [], tip: null, lastTipAt: 0, tripDone: false
+      trip: null, tracker: null, alts: [], tip: null, lastTipAt: 0, tripDone: false,
+      sid: drive.sid + 1, t0: Date.now(), grader: C.gradeTracker(), gpsM: 0, lastGood: null, maxD: 0, progD: null, arrivedAt: 0,
+      startLabel: active ? active.name : '', switched: false, tripText: ''
     });
     // On a saved route (and not a test drive), log stops at lights for this trip.
     if (active && !sim) beginTrip(0);
@@ -424,7 +429,18 @@
   }
 
   function endDrive() {
-    finishTrip(false);
+    if (!drive.active) return;
+    const tt = finishTrip(false);
+    if (tt) drive.tripText = tt;
+    const g = drive.grader ? drive.grader.result() : null;
+    const name = active
+      ? (drive.switched ? drive.startLabel + ' → ' + active.name : active.name) + ' · ' + active.dest
+      : 'To ' + (dest ? dest.name : 'destination');
+    const summary = {
+      id: newId(), t0: drive.t0, t1: Date.now(), routeId: active && !drive.switched ? active.id : null, name,
+      gpsMi: Math.round(drive.gpsM / C.M_PER_MI * 10) / 10, grade: g, tripText: drive.tripText || ''
+    };
+    const wasSim = !!drive.sim;
     drive.active = false;
     if (drive.ticker) { clearInterval(drive.ticker); drive.ticker = null; }
     if (drive.watchId != null) { navigator.geolocation.clearWatch(drive.watchId); drive.watchId = null; }
@@ -433,6 +449,7 @@
     try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
     $('drive').hidden = true; $('plan').hidden = false;
     requestAnimationFrame(drawRouteProfile);
+    if (summary.gpsMi >= 0.2 || (g && g.graded >= 60)) openEndSheet(summary, wasSim ? 'sim' : 'new');
   }
 
   function showBanner(text) { const b = $('banner'); b.textContent = text; b.hidden = !text; }
@@ -469,9 +486,17 @@
     else if (drive.accel == null || drive.accel < thr - 0.7 || drive.speed <= 4) drive.hard = false;
 
     const accurate = !(f.acc > 60);
+    if (!(f.acc > 50)) {
+      if (drive.lastGood) { const stepM = C.haversine(drive.lastGood, p); if (stepM < 400) drive.gpsM += stepM; }
+      drive.lastGood = p;
+    }
     if (sn.dist > 70 && accurate) drive.offCount++;
     else { drive.offCount = 0; drive.idx = sn.idx; drive.d = sn.d; }
 
+    if (!drive.offCount) {
+      if (drive.progD != null && Math.abs(drive.d - drive.progD) < 400) drive.maxD = Math.max(drive.maxD, drive.d);
+      drive.progD = drive.d;
+    }
     if (drive.trip && !drive.offCount) {
       // Progress only counts in believable steps, so a stale first fix or a GPS jump can't fake a trip.
       const tr = drive.trip, step = tr.lastD == null ? null : drive.d - tr.lastD;
@@ -510,6 +535,7 @@
     drive.last = s;
     drive.guide = C.guide(s, drive.speed, settings.accelWarn);
     drive.step = drive.guide.step;
+    if (drive.grader) drive.grader.push(performance.now() * drive.timeScale, drive.speed, drive.guide, drive.accel, drive.hard);
     render(s, d);
     if (s.cue && s.mode !== drive.prevMode) {
       const now = Date.now();
@@ -521,7 +547,12 @@
     if (s.mode === 'arrived' && drive.sim) { clearInterval(drive.sim.timer); }
     if (s.mode === 'arrived' && drive.trip && !drive.tripDone && drive.trip.reached >= route.total - 80) {
       const sum = finishTrip(true);
-      if (sum) $('msg').textContent = sum;
+      if (sum) { $('msg').textContent = sum; drive.tripText = sum; }
+    }
+    if (s.mode === 'arrived' && !drive.arrivedAt && drive.maxD >= route.total - 80) {
+      drive.arrivedAt = Date.now();
+      const sid = drive.sid;
+      setTimeout(() => { if (drive.active && drive.sid === sid) endDrive(); }, 4000);
     }
     renderLightPill();
     // Every 10 s before a split: would another saved route be better from here?
@@ -622,7 +653,9 @@
     routes: () => store.get('sc.routes', []),
     saveRoutes: list => store.set('sc.routes', list),
     trips: () => store.get('sc.trips', []),
-    saveTrips: list => store.set('sc.trips', list.slice(-1500))
+    saveTrips: list => store.set('sc.trips', list.slice(-1500)),
+    drives: () => store.get('sc.drives', []),
+    saveDrives: list => store.set('sc.drives', list.slice(-2000))
   };
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const sameDest = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -666,6 +699,8 @@
         const sp = document.createElement('span');
         sp.textContent = (row.ready ? 'about ' + C.fmtSec(row.wait) + ' at lights now · ' + row.stops.toFixed(1) + ' stops · ' : 'learning · ') +
           (row.trips || 0) + ' trip' + (row.trips === 1 ? '' : 's') + ' · ' + fmtMi(r.total);
+        const avg = C.mpgAverage(lib.drives().filter(x => x.routeId === r.id));
+        if (avg) sp.textContent += ' · ' + avg.mpg.toFixed(1) + ' mpg avg';
         b.append(t, sp);
         b.addEventListener('click', () => { openSaved(r); $('routeCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
         li.append(b); ul.append(li);
@@ -762,6 +797,7 @@
       route = u.route; profile = u.profile; limits = u.limits; signals = u.signals; active = meta;
       Object.assign(drive, { idx: sn.idx, d: sn.d, offCount: 0, dispD: null, scale: {}, prevMode: null, tip: null });
       if (drive.watchId != null) beginTrip(sn.d);
+      drive.switched = true;
       drive.alts = altsFor(meta);
       $('tipBar').hidden = true;
       return true;
@@ -962,7 +998,7 @@
 
   // ------------------------------------------------------------ backup
   async function backup() {
-    const data = JSON.stringify({ app: 'speed-coach', v: 1, at: Date.now(), routes: lib.routes(), trips: lib.trips(), settings });
+    const data = JSON.stringify({ app: 'speed-coach', v: 2, at: Date.now(), routes: lib.routes(), trips: lib.trips(), drives: lib.drives(), settings });
     const name = 'speed-coach-backup-' + new Date().toISOString().slice(0, 10) + '.json';
     try {
       const file = new File([data], name, { type: 'application/json' });
@@ -977,13 +1013,118 @@
     try {
       const j = JSON.parse(await file.text());
       if (j.app !== 'speed-coach') throw new Error('not ours');
-      const routes = lib.routes(), trips = lib.trips();
+      const routes = lib.routes(), trips = lib.trips(), drives = lib.drives();
       for (const r of j.routes || []) if (!routes.some(x => x.id === r.id)) routes.push(r);
       for (const t of j.trips || []) if (!trips.some(x => x.id === t.id)) trips.push(t);
-      lib.saveRoutes(routes); lib.saveTrips(trips);
-      renderMyRoutes();
-      out.textContent = 'Restored: ' + routes.length + ' routes, ' + trips.length + ' trips.';
+      for (const d of j.drives || []) if (!drives.some(x => x.id === d.id)) drives.push(d);
+      lib.saveRoutes(routes); lib.saveTrips(trips); lib.saveDrives(drives);
+      renderMyRoutes(); renderDriveLog();
+      out.textContent = 'Restored: ' + routes.length + ' routes, ' + trips.length + ' trips, ' + drives.length + ' logged drives.';
     } catch (e) { out.textContent = 'That file isn’t a Speed Coach backup.'; }
+  }
+
+  // ------------------------------------------------------------ end-of-drive sheet and drive log
+  let ending = null;      // {entry, mode: 'new'|'sim'|'edit'}
+  const GRADE_COLORS = { A: '#33e07a', B: '#a6e05a', C: '#ffb020', D: '#ff7a45', F: '#ff5a4f' };
+  const fmtDay = ms => new Date(ms).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  const fmtClock = ms => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  function lastOdometer(exceptId) {
+    const withOdo = lib.drives().filter(x => x.odo > 0 && x.id !== exceptId).sort((a, b) => b.t1 - a.t1);
+    return withOdo.length ? withOdo[0].odo : null;
+  }
+  function gradeBreakdown(g) {
+    const s = g.secs, tot = s.on + s.follow + s.slow + s.fast + s.hard || 1, p = v => Math.round(v / tot * 100) + '%';
+    return 'On target ' + p(s.on) + ' · Easing toward it ' + p(s.follow) + ' · Too slow ' + p(s.slow) + ' · Too fast ' + p(s.fast) +
+      ' · ' + g.hardEvents + ' hard acceleration' + (g.hardEvents === 1 ? '' : 's');
+  }
+
+  function openEndSheet(entry, mode) {
+    ending = { entry, mode };
+    const g = entry.grade;
+    $('esWhen').textContent = fmtDay(entry.t0) + ' · ' + fmtClock(entry.t0) + ' · ' + entry.name;
+    $('esTitle').textContent = mode === 'sim' ? 'Test drive grade' : mode === 'edit' ? 'Logged drive' : 'Drive summary';
+    const L = $('esLetter');
+    if (g && g.letter) {
+      L.textContent = g.letter; L.style.color = GRADE_COLORS[g.letter];
+      $('esPct').textContent = g.pct + '% following the coaching';
+      $('esBreak').textContent = gradeBreakdown(g);
+    } else {
+      L.textContent = '–'; L.style.color = '';
+      $('esPct').textContent = 'Too short to grade';
+      $('esBreak').textContent = 'Grades need at least a minute of driving.';
+    }
+    $('esTrip').textContent = entry.tripText || '';
+    $('esTrip').hidden = !entry.tripText;
+    const real = mode !== 'sim';
+    $('esFields').hidden = !real;
+    if (real) {
+      const lastOdo = lastOdometer(entry.id);
+      $('esMi').value = entry.mi != null ? entry.mi : (entry.gpsMi ? entry.gpsMi.toFixed(1) : '');
+      $('esMpg').value = entry.mpg != null ? entry.mpg : '';
+      $('esOdo').value = entry.odo != null ? entry.odo : (mode === 'new' && lastOdo ? Math.round(lastOdo + (entry.gpsMi || 0)) : '');
+    }
+    $('esStatus').textContent = ''; $('esStatus').classList.remove('err');
+    $('esSave').hidden = !real;
+    $('esSave').textContent = mode === 'edit' ? 'Save changes' : 'Save to drive log';
+    $('esSkip').textContent = mode === 'sim' ? 'Close' : mode === 'edit' ? 'Cancel' : 'Skip the numbers';
+    const del = $('esDelete'); del.hidden = mode !== 'edit'; del.textContent = 'Delete this drive'; delete del.dataset.armed;
+    $('endSheet').hidden = false;
+  }
+
+  function readNum(id, lo, hi, label) {
+    const raw = $(id).value.trim().replace(/,/g, '');
+    if (!raw) return { v: null };
+    const v = Number(raw);
+    if (!isFinite(v) || v < lo || v > hi) return { err: label + ' should be between ' + lo.toLocaleString() + ' and ' + hi.toLocaleString() + '.' };
+    return { v };
+  }
+
+  function saveEnd(withNumbers) {
+    const e = ending && ending.entry;
+    if (!e) return;
+    if (withNumbers) {
+      const mi = readNum('esMi', 0, 2000, 'Distance'), mpg = readNum('esMpg', 3, 80, 'Average mpg'), odo = readNum('esOdo', 0, 2000000, 'Odometer');
+      const err = mi.err || mpg.err || odo.err;
+      if (err) { $('esStatus').textContent = err; $('esStatus').classList.add('err'); return; }
+      e.mi = mi.v; e.mpg = mpg.v; e.odo = odo.v != null ? Math.round(odo.v) : null;
+    }
+    const list = lib.drives(), i = list.findIndex(x => x.id === e.id);
+    if (i >= 0) list[i] = e; else list.push(e);
+    if (!lib.saveDrives(list)) { $('esStatus').textContent = 'Phone storage is full.'; $('esStatus').classList.add('err'); return; }
+    closeEndSheet();
+    renderDriveLog(); renderMyRoutes();
+  }
+  function closeEndSheet() { $('endSheet').hidden = true; ending = null; }
+
+  let logShown = 10;
+  function renderDriveLog() {
+    const all = lib.drives().slice().sort((a, b) => b.t1 - a.t1);
+    $('driveLog').hidden = !all.length;
+    if (!all.length) return;
+    const avg = C.mpgAverage(all);
+    const graded = all.filter(x => x.grade && x.grade.pct != null);
+    const avgPct = graded.length ? Math.round(graded.reduce((a, x) => a + x.grade.pct, 0) / graded.length) : null;
+    let line = (avg ? avg.mpg.toFixed(1) + ' mpg average over ' + avg.n + ' drive' + (avg.n === 1 ? '' : 's') : 'No mpg entered yet') +
+      (avgPct != null ? ' · average grade ' + C.letterFor(avgPct) + ' (' + avgPct + '%)' : '') + '.';
+    const good = C.mpgAverage(graded.filter(x => x.grade.pct >= 80)), weak = C.mpgAverage(graded.filter(x => x.grade.pct < 70));
+    if (good && weak && good.n >= 3 && weak.n >= 3) line += ' Graded B or better: ' + good.mpg.toFixed(1) + ' mpg. C or below: ' + weak.mpg.toFixed(1) + ' mpg.';
+    $('logSummary').textContent = line;
+    const ul = $('logList'); ul.textContent = '';
+    for (const e of all.slice(0, logShown)) {
+      const li = document.createElement('li'), b = document.createElement('button'); b.type = 'button';
+      const t = document.createElement('b'); t.textContent = fmtDay(e.t0) + ' · ' + e.name;
+      const sp = document.createElement('span');
+      const bits = [];
+      bits.push(e.mpg != null ? e.mpg + ' mpg' : 'no mpg');
+      bits.push(e.grade && e.grade.letter ? 'Grade ' + e.grade.letter + ' (' + e.grade.pct + '%)' : 'not graded');
+      bits.push((e.mi != null ? e.mi : e.gpsMi) + ' mi');
+      if (e.odo != null) bits.push('odo ' + e.odo.toLocaleString());
+      sp.textContent = bits.join(' · ');
+      b.append(t, sp);
+      b.addEventListener('click', () => openEndSheet(Object.assign({}, e), 'edit'));
+      li.append(b); ul.append(li);
+    }
+    $('logMore').hidden = all.length <= logShown;
   }
 
   // ------------------------------------------------------------ settings UI
@@ -1053,6 +1194,18 @@
     if (drive.tracker && drive.trip) { drive.tracker.manual(Date.now(), drive.d); renderLightPill(); }
   });
   $('backupBtn').addEventListener('click', backup);
+  $('esSave').addEventListener('click', () => saveEnd(true));
+  $('esSkip').addEventListener('click', () => {
+    if (ending && ending.mode === 'new') saveEnd(false);     // keep the grade even without truck numbers
+    else closeEndSheet();
+  });
+  $('esDelete').addEventListener('click', () => {
+    const b = $('esDelete');
+    if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to delete'; return; }
+    lib.saveDrives(lib.drives().filter(x => x.id !== ending.entry.id));
+    closeEndSheet(); renderDriveLog(); renderMyRoutes();
+  });
+  $('logMore').addEventListener('click', () => { logShown += 10; renderDriveLog(); });
   $('restoreInput').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) restore(f); e.target.value = ''; });
   $('limDown').addEventListener('click', () => adjustLimit(-5));
   $('limUp').addEventListener('click', () => adjustLimit(5));
@@ -1070,6 +1223,7 @@
   initSettings();
   renderRecent();
   renderMyRoutes();
+  renderDriveLog();
 
   // Hooks for automated tests only.
   window.__speedCoach = { drive, rec, lib, get route() { return route; }, get limits() { return limits; }, get active() { return active; }, get signals() { return signals; } };

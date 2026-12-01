@@ -259,4 +259,24 @@ t('lines agree everywhere with lights on the route too', () => {
   }
   assert(!bad.length, bad.slice(0, 5).join(', '));
 });
+t('grade: following the coaching counts, hard launches and ignoring it do not', () => {
+  const G = C.gradeTracker(); let ms = 0;
+  const run = (secs, speed, state, accel, hard) => { for (let k = 0; k < secs * 2; k++) { ms += 500; G.push(ms, speed, { state }, accel, hard); } };
+  G.push(0, 30, { state: 'on' }, 0, false);
+  run(60, 40, 'on', 0, false);          // on target
+  run(20, 25, 'under', 1.5, false);     // building speed gently: following
+  run(10, 25, 'under', 0, false);       // under and not trying: slow
+  run(5, 20, 'under', 4, true);         // hard launch
+  run(5, 48, 'over', -1, false);        // easing off toward it: following
+  run(10, 0, 'under', 0, false);        // stopped: not graded
+  const r = G.result();
+  assert.strictEqual(r.graded, 100); assert.strictEqual(r.pct, 85); assert.strictEqual(r.letter, 'B'); assert.strictEqual(r.hardEvents, 1);
+  assert.deepStrictEqual(r.secs, { on: 60, follow: 25, slow: 10, fast: 0, hard: 5 });
+});
+t('grade: too short to grade', () => { const G = C.gradeTracker(); G.push(0, 30, { state: 'on' }, 0, false); G.push(30000, 30, { state: 'on' }, 0, false); assert.strictEqual(G.result().letter, null); });
+t('average mpg is weighted by distance', () => {
+  const a = C.mpgAverage([{ mi: 10, mpg: 20 }, { mi: 30, mpg: 10 }, { mi: 5 }, { mi: 0, mpg: 30 }]);
+  assert.strictEqual(a.n, 2); assert(Math.abs(a.mpg - 40 / 3.5) < 1e-9, a.mpg);
+  assert.strictEqual(C.mpgAverage([{ mi: 5 }]), null);
+});
 console.log(pass + ' passed');

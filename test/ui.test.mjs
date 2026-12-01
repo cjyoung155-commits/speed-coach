@@ -99,6 +99,13 @@ await page.waitForTimeout(300);
 await page.screenshot({ path: OUT + '/z-landscape.png' });
 await page.click('#endBtn');
 check(await page.isVisible('#routeCard'), 'End returns to the route card');
+await page.waitForSelector('#endSheet:not([hidden])', { timeout: 3000 });
+{ const t = await page.textContent('#esTitle'), L = await page.textContent('#esLetter'), b = await page.textContent('#esBreak');
+  console.log('  test drive grade: ' + L + ' — ' + (await page.textContent('#esPct')) + ' — ' + b);
+  check(t === 'Test drive grade' && /^[AB]$/.test(L) && await page.isHidden('#esFields'), 'test drive ends with a grade (no mpg questions) — the coached sim driver gets an A or B'); }
+await page.screenshot({ path: OUT + '/w-sim-grade.png' });
+await page.click('#esSkip');
+check(await page.isHidden('#endSheet') && (await page.evaluate(() => window.__speedCoach.lib.drives().length)) === 0, 'closing the test drive grade saves nothing');
 
 // ---------------------------------------------------------------- real GPS path (moving location)
 await page.setViewportSize({ width: 390, height: 844 });
@@ -130,6 +137,7 @@ await page.click('#limUp');
 check((await page.textContent('#limitVal')).trim() === '60' && /manual/.test(await page.getAttribute('#sign', 'class')), '+5 sets a manual limit');
 await page.screenshot({ path: OUT + '/y-live.png' });
 await page.click('#endBtn');
+if (await page.isVisible('#endSheet')) await page.click('#esSkip');
 
 // ---------------------------------------------------------------- record a route, then learn from trips
 {
@@ -150,6 +158,7 @@ await page.click('#endBtn');
   await pg.addInitScript(() => localStorage.setItem('sc.settings', JSON.stringify({ voice: false })));
   await pg.goto('http://127.0.0.1:8765/index.html');
   check(await pg.isVisible('#myRoutesEmpty'), 'My routes starts empty with an explainer');
+  check(await pg.isHidden('#driveLog'), 'no drive log until there is a logged drive');
   await pg.screenshot({ path: OUT + '/r1-home.png' });
 
   const A = C.buildRoute(fx.osrm.routes[0]);
@@ -228,8 +237,49 @@ await page.click('#endBtn');
   for (let d = 3100; d <= 5000; d += 50) { await go(Bgeo, d); await pg.waitForTimeout(110); }
   const act = await pg.evaluate(() => window.__speedCoach.active && window.__speedCoach.active.name);
   check(act === 'Via East', 'turning onto the other saved route switches to it without rerouting: ' + act);
+  const before = await pg.evaluate(() => ({ routes: JSON.stringify(window.__speedCoach.lib.routes().map(r => [r.id, r.name, r.dest, r.data.sig, r.total])), trips: window.__speedCoach.lib.trips().length }));
   await pg.click('#endBtn');
-  const live = await pg.evaluate(ds => window.__speedCoach.lib.trips().filter(t => t.t0 >= ds - 1000), driveStart);
+  // End-of-drive sheet: grade, GPS distance prefilled, enter mpg and odometer.
+  await pg.waitForSelector('#endSheet:not([hidden])', { timeout: 3000 });
+  const es = await pg.evaluate(() => ({ title: document.getElementById('esTitle').textContent, mi: document.getElementById('esMi').value, odo: document.getElementById('esOdo').value, letter: document.getElementById('esLetter').textContent, trip: document.getElementById('esTrip').textContent }));
+  console.log('  end sheet: ' + JSON.stringify(es));
+  check(es.title === 'Drive summary' && Math.abs(+es.mi - 3.1) < 0.4 && es.odo === '', 'end of a real drive asks for the truck numbers, distance prefilled from GPS (' + es.mi + ' mi)');
+  await pg.fill('#esMpg', '95');
+  await pg.click('#esSave');
+  check(/Average mpg should be between 3 and 80/.test(await pg.textContent('#esStatus')), 'a typo in mpg is caught');
+  await pg.fill('#esMpg', '16.8'); await pg.fill('#esOdo', '85,123');
+  await pg.screenshot({ path: OUT + '/r7-end-sheet.png' });
+  await pg.click('#esSave');
+  await pg.waitForSelector('#endSheet', { state: 'hidden' });
+  const log1 = await pg.textContent('#driveLog');
+  console.log('  ' + log1.replace(/\s+/g, ' ').trim().slice(0, 200));
+  check(/16\.8 mpg average over 1 drive/.test(log1) && /Via Main → Via East · work/i.test(log1) && /odo 85,123/.test(log1), 'drive log shows the drive with mpg, grade and odometer');
+  // A plain drive on Via East: its odometer is prefilled from the last one, and the route shows its average mpg.
+  await pg.click('#groups .rlist li:nth-child(2) button');
+  await pg.waitForSelector('#routeCard:not([hidden])');
+  await pg.click('#startBtn');
+  await go(Bgeo, 0); await pg.waitForTimeout(900);
+  for (let d = 50; d <= 2000; d += 50) { await go(Bgeo, d); await pg.waitForTimeout(110); }
+  await pg.click('#endBtn');
+  await pg.waitForSelector('#endSheet:not([hidden])', { timeout: 3000 });
+  const odo2 = await pg.inputValue('#esOdo');
+  check(+odo2 === 85124, 'odometer prefilled from the last drive plus this one: ' + odo2);
+  await pg.fill('#esMpg', '18.2');
+  await pg.click('#esSave');
+  await pg.waitForSelector('#endSheet', { state: 'hidden' });
+  const rowsText = await pg.textContent('#groups');
+  check(/Via East[^]*18\.2 mpg avg/.test(rowsText), 'saved route shows its average mpg');
+  check(/17\.\d mpg average over 2 drives/.test(await pg.textContent('#logSummary')), 'drive log averages mpg by distance: ' + await pg.textContent('#logSummary'));
+  await pg.screenshot({ path: OUT + '/r8-log.png', fullPage: true });
+  // Edit a logged drive (fix a typo) and make sure nothing else moved.
+  await pg.click('#logList li:first-child button');
+  await pg.waitForSelector('#endSheet:not([hidden])');
+  check((await pg.textContent('#esTitle')) === 'Logged drive' && await pg.isVisible('#esDelete'), 'tapping a logged drive opens it for editing');
+  await pg.fill('#esMpg', '18.4'); await pg.click('#esSave');
+  check(/18\.4 mpg/.test(await pg.textContent('#logList')), 'edits are saved');
+  const after = await pg.evaluate(() => ({ routes: JSON.stringify(window.__speedCoach.lib.routes().map(r => [r.id, r.name, r.dest, r.data.sig, r.total])), trips: window.__speedCoach.lib.trips().length, drives: window.__speedCoach.lib.drives().length }));
+  check(after.routes === before.routes && after.trips >= before.trips && after.drives === 2, 'saved routes and trips untouched by the drive log (' + before.trips + ' → ' + after.trips + ' trips, ' + after.drives + ' logged drives)');
+  const live = await pg.evaluate(ds => window.__speedCoach.lib.trips().filter(t => t.t0 >= ds - 1000 && t.t0 < ds + 60000), driveStart);
   console.log('  live trips: ' + JSON.stringify(live.map(t => ({ route: t.routeId === 'routeB' ? 'B' : 'A', fromD: t.fromD, reached: Math.round(t.reached), stops: t.stops.map(s => s.light + ':' + s.dur) }))));
   check(live.some(t => t.routeId === rA.id && t.reached > 2800 && t.stops.some(s => s.light === 1500)), 'the part on Via Main was logged, with the light stop');
   check(live.some(t => t.routeId === 'routeB' && t.fromD > 2800), 'the part on Via East was logged from the split');
