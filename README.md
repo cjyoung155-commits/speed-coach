@@ -28,6 +28,12 @@ The colors mean: **green** = on target, **white** = speed up gently, **amber** =
 
 The speed-limit sign shows where the limit came from: **posted** (mapped from a real sign), **est. from road type** (a guess based on the kind of road), or **unknown** (your setting). Tap **−5 / +5** to correct it. Your correction sticks until the road changes.
 
+## Vehicles
+
+Each vehicle keeps its own saved routes, light history, drive log, settings and recent places. The app opens to the vehicle you used last. To switch, tap the **Driving … Switch** button under the title. From that menu you can add, rename or delete vehicles. Deleting a vehicle removes only that vehicle's data, and the last vehicle can't be deleted.
+
+Data saved before vehicles existed belongs to the first vehicle and stays where it was. **Back up** saves every vehicle. Restoring an older backup puts its data into the vehicle you're on.
+
 ## My routes: which way has the least time at lights
 
 1. Tap **Record a new route**, drive the way you normally go, then tap **Stop & save**. Give the route a name (like "Via Bangerter") and say where it goes (like "Work"). Routes with the same destination are compared against each other.

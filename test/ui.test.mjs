@@ -286,6 +286,69 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
   await ctx2.close();
 }
 
+// ---------------------------------------------------------------- vehicles: existing data stays put, new vehicles start clean
+{
+  const ctx3 = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark' });
+  const pg = await ctx3.newPage();
+  pg.on('pageerror', e => errors.push('pageerror(3): ' + e.message));
+  pg.on('console', m => { if (m.type() === 'error') errors.push('console(3): ' + m.text()); });
+  // Data saved by the previous version: no vehicles yet.
+  const A = C.buildRoute(fx.osrm.routes[0]);
+  const legacy = {
+    'sc.routes': [{ id: 'r1', name: 'Via Main', dest: 'Work', savedAt: Date.now(), extra: [], total: 10000, start: A.pts[0], end: A.pts[A.pts.length - 1],
+      data: C.packRoute(A, C.flatProfile(A.total), { segs: new Array(A.pts.length - 1).fill(null) }, [1500, 8000]) }],
+    'sc.trips': [{ id: 't1', routeId: 'r1', t0: Date.now() - 864e5, fromD: 0, reached: 10000, tl: [[0, Date.now() - 864e5], [10000, Date.now() - 864e5 + 900e3]], stops: [] }],
+    'sc.drives': [{ id: 'd1', t0: Date.now() - 864e5, t1: Date.now() - 863e5, routeId: 'r1', name: 'Via Main · Work', gpsMi: 6.2, mi: 6.2, mpg: 16.8, odo: 85123, grade: { pct: 91, letter: 'A', graded: 600, secs: { on: 500, follow: 46, slow: 30, fast: 24, hard: 0 }, hardEvents: 0 } }],
+    'sc.settings': { accelWarn: 3.5, voice: false },
+    'sc.recent': [{ name: 'Test Town Park', detail: 'Test Town', lat: 39.75, lon: -105.01 }]
+  };
+  await pg.goto('http://127.0.0.1:8765/index.html');
+  await pg.evaluate(L => { localStorage.clear(); for (const [k, v] of Object.entries(L)) localStorage.setItem(k, JSON.stringify(v)); }, legacy);
+  await pg.reload();
+  const snap = () => pg.evaluate(() => Object.fromEntries(['sc.routes', 'sc.trips', 'sc.drives', 'sc.settings', 'sc.recent'].map(k => [k, localStorage.getItem(k)])));
+  const before = await snap();
+  check((await pg.textContent('#vehName')) === 'Tacoma', 'existing data becomes the "Tacoma" and the app opens straight to it');
+  check(/Via Main/.test(await pg.textContent('#groups')) && /16\.8 mpg/.test(await pg.textContent('#driveLog')) && /Test Town Park/.test(await pg.textContent('#recent')), 'Tacoma still has its route, drive log and recent places');
+  await pg.screenshot({ path: OUT + '/v1-plan-chip.png' });
+  await pg.click('#vehChip');
+  await pg.waitForSelector('#garage:not([hidden])');
+  check(/Tacoma[^]*1 route · 1 logged drive · 16\.8 mpg avg/.test(await pg.textContent('#vehList')), 'vehicle menu shows each vehicle with its totals');
+  await pg.fill('#newVeh', 'Family SUV'); await pg.click('#addVehForm button');
+  await pg.waitForSelector('#plan:not([hidden])');
+  check((await pg.textContent('#vehName')) === 'Family SUV', 'adding a vehicle switches to it');
+  check(await pg.isVisible('#myRoutesEmpty') && await pg.isHidden('#driveLog') && await pg.isHidden('#recent'), 'the new vehicle starts with no routes, log or recent places');
+  await pg.click('#settings summary');
+  check((await pg.textContent('.row[data-key="accelWarn"] output')) === '3.0', 'the new vehicle has default settings (Tacoma has 3.5)');
+  await pg.click('.row[data-key="accelWarn"] button[data-d="1"]');
+  await pg.click('#vehChip');
+  await pg.screenshot({ path: OUT + '/v2-garage.png' });
+  await pg.click('#vehList li:first-child .vpick');
+  check((await pg.textContent('#vehName')) === 'Tacoma' && (await pg.textContent('.row[data-key="accelWarn"] output')) === '3.5', 'switching back brings back Tacoma and its settings');
+  check(JSON.stringify(await snap()) === JSON.stringify(before), "Tacoma's saved data is byte-for-byte unchanged");
+  const suv = await pg.evaluate(() => window.__speedCoach.garage.list().find(v => v.name === 'Family SUV'));
+  check(await pg.evaluate(id => JSON.parse(localStorage.getItem('sc.v.' + id + '.settings')).accelWarn, suv.id) === 3.5, "the SUV's setting change was saved under the SUV only");
+  // Rename, then delete the SUV.
+  await pg.click('#vehChip');
+  await pg.click('#vehList li:nth-child(2) .vedit');
+  await pg.fill('#vehList li:nth-child(2) .vpanel input', 'Minivan');
+  await pg.click('#vehList li:nth-child(2) .vpanel .chip:not(.end)');
+  check(/Minivan/.test(await pg.textContent('#vehList')), 'vehicles can be renamed');
+  await pg.click('#vehList li:nth-child(2) .vedit');
+  await pg.click('#vehList li:nth-child(2) .vpanel .chip.end');
+  await pg.click('#vehList li:nth-child(2) .vpanel .chip.end');
+  const left = await pg.evaluate(id => ({ names: window.__speedCoach.garage.list().map(v => v.name), keys: Object.keys(localStorage).filter(k => k.includes(id)) }), suv.id);
+  check(left.names.join() === 'Tacoma' && left.keys.length === 0, 'deleting a vehicle removes it and only its data');
+  check(await pg.isDisabled('#vehList li:first-child .vpanel .chip.end'), "the last vehicle can't be deleted");
+  check(JSON.stringify(await snap()) === JSON.stringify(before), 'Tacoma untouched after deleting the other vehicle');
+  // An older backup file restores into the vehicle you're on.
+  await pg.click('#garageBack');
+  const old = { app: 'speed-coach', v: 2, routes: [], trips: [], drives: [{ id: 'd9', t0: Date.now() - 2 * 864e5, t1: Date.now() - 2 * 864e5 + 6e5, routeId: null, name: 'To Store', gpsMi: 3, mi: 3, mpg: 15, odo: 85000, grade: null }] };
+  await pg.setInputFiles('#restoreInput', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(old)) });
+  await pg.waitForFunction(() => /Restored/.test(document.getElementById('backupNote').textContent));
+  check((await pg.evaluate(() => window.__speedCoach.lib.drives().length)) === 2, 'an older backup restores into the current vehicle');
+  await ctx3.close();
+}
+
 console.log('  api calls: ' + JSON.stringify(calls));
 check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
 await browser.close();

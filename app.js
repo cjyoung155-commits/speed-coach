@@ -10,9 +10,37 @@
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
   };
+  // ------------------------------------------------------------ vehicles
+  // Each vehicle keeps its own routes, trips, drive log, settings and recent places.
+  // The first vehicle uses the original storage keys, so data saved before vehicles existed
+  // stays exactly where it was; later vehicles get their own keys.
+  const DATA_KEYS = ['routes', 'trips', 'drives', 'settings', 'recent'];
+  const garage = {
+    list: () => store.get('sc.vehicles', []),
+    save: list => store.set('sc.vehicles', list),
+    keyFor: (v, name) => v.legacy ? 'sc.' + name : 'sc.v.' + v.id + '.' + name
+  };
+  function ensureVehicles() {
+    let list = garage.list();
+    if (!list.length) {
+      let hasData = false;
+      try { hasData = ['sc.routes', 'sc.trips', 'sc.drives'].some(k => localStorage.getItem(k) != null); } catch (e) { /* no storage */ }
+      list = [{ id: 'v1', name: hasData ? 'Tacoma' : 'My vehicle', legacy: true, created: Date.now() }];
+      garage.save(list);
+    }
+    return list.find(v => v.id === store.get('sc.vehicle', null)) || list[0];
+  }
+  let vehicle = ensureVehicles();
+  const vkey = name => garage.keyFor(vehicle, name);
+
   const DEFAULTS = { eco: 0, band: 5, fallback: 45, voice: true, simX: 4, accelWarn: 3 };
-  const settings = Object.assign({}, DEFAULTS, store.get('sc.settings', {}));
-  const saveSettings = () => store.set('sc.settings', settings);
+  const settings = {};
+  function loadSettings() {
+    for (const k of Object.keys(settings)) delete settings[k];
+    Object.assign(settings, DEFAULTS, store.get(vkey('settings'), {}));
+  }
+  loadSettings();
+  const saveSettings = () => store.set(vkey('settings'), settings);
 
   const API = {
     osrm: ['https://router.project-osrm.org/route/v1/driving/',
@@ -100,14 +128,14 @@
   }
 
   function renderRecent() {
-    const recent = store.get('sc.recent', []);
+    const recent = store.get(vkey('recent'), []);
     const ul = $('recent').querySelector('ul'); ul.textContent = '';
     recent.forEach(p => addPlaceButton(ul, p));
     $('recent').hidden = !recent.length;
   }
   function remember(place) {
-    const recent = store.get('sc.recent', []).filter(p => !(Math.abs(p.lat - place.lat) < 1e-4 && Math.abs(p.lon - place.lon) < 1e-4));
-    recent.unshift(place); store.set('sc.recent', recent.slice(0, 5)); renderRecent();
+    const recent = store.get(vkey('recent'), []).filter(p => !(Math.abs(p.lat - place.lat) < 1e-4 && Math.abs(p.lon - place.lon) < 1e-4));
+    recent.unshift(place); store.set(vkey('recent'), recent.slice(0, 5)); renderRecent();
   }
 
   // ------------------------------------------------------------ data loading
@@ -650,12 +678,12 @@
 
   // ------------------------------------------------------------ my routes (saved routes + trips)
   const lib = {
-    routes: () => store.get('sc.routes', []),
-    saveRoutes: list => store.set('sc.routes', list),
-    trips: () => store.get('sc.trips', []),
-    saveTrips: list => store.set('sc.trips', list.slice(-1500)),
-    drives: () => store.get('sc.drives', []),
-    saveDrives: list => store.set('sc.drives', list.slice(-2000))
+    routes: () => store.get(vkey('routes'), []),
+    saveRoutes: list => store.set(vkey('routes'), list),
+    trips: () => store.get(vkey('trips'), []),
+    saveTrips: list => store.set(vkey('trips'), list.slice(-1500)),
+    drives: () => store.get(vkey('drives'), []),
+    saveDrives: list => store.set(vkey('drives'), list.slice(-2000))
   };
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const sameDest = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -998,7 +1026,12 @@
 
   // ------------------------------------------------------------ backup
   async function backup() {
-    const data = JSON.stringify({ app: 'speed-coach', v: 2, at: Date.now(), routes: lib.routes(), trips: lib.trips(), drives: lib.drives(), settings });
+    const vehicles = garage.list().map(v => {
+      const o = { id: v.id, name: v.name, legacy: !!v.legacy, created: v.created };
+      for (const name of DATA_KEYS) o[name] = store.get(garage.keyFor(v, name), name === 'settings' ? {} : []);
+      return o;
+    });
+    const data = JSON.stringify({ app: 'speed-coach', v: 3, at: Date.now(), vehicles });
     const name = 'speed-coach-backup-' + new Date().toISOString().slice(0, 10) + '.json';
     try {
       const file = new File([data], name, { type: 'application/json' });
@@ -1013,13 +1046,25 @@
     try {
       const j = JSON.parse(await file.text());
       if (j.app !== 'speed-coach') throw new Error('not ours');
-      const routes = lib.routes(), trips = lib.trips(), drives = lib.drives();
-      for (const r of j.routes || []) if (!routes.some(x => x.id === r.id)) routes.push(r);
-      for (const t of j.trips || []) if (!trips.some(x => x.id === t.id)) trips.push(t);
-      for (const d of j.drives || []) if (!drives.some(x => x.id === d.id)) drives.push(d);
-      lib.saveRoutes(routes); lib.saveTrips(trips); lib.saveDrives(drives);
+      // Older backups (before vehicles) go into the vehicle you're on; newer ones restore each vehicle.
+      const sets = j.vehicles ? j.vehicles : [Object.assign({ id: vehicle.id, name: vehicle.name }, j)];
+      const list = garage.list();
+      let nR = 0, nT = 0, nD = 0;
+      for (const src of sets) {
+        let v = list.find(x => x.id === src.id);
+        if (!v) { v = { id: src.id && !src.legacy ? src.id : 'v' + Date.now().toString(36) + list.length, name: src.name || 'Restored vehicle', created: src.created || Date.now() }; list.push(v); }
+        const merge = (name, arr) => {
+          const cur = store.get(garage.keyFor(v, name), []);
+          let added = 0;
+          for (const x of arr || []) if (!cur.some(y => y.id === x.id)) { cur.push(x); added++; }
+          store.set(garage.keyFor(v, name), cur);
+          return added;
+        };
+        nR += merge('routes', src.routes); nT += merge('trips', src.trips); nD += merge('drives', src.drives);
+      }
+      garage.save(list);
       renderMyRoutes(); renderDriveLog();
-      out.textContent = 'Restored: ' + routes.length + ' routes, ' + trips.length + ' trips, ' + drives.length + ' logged drives.';
+      out.textContent = 'Restored ' + nR + ' routes, ' + nT + ' trips and ' + nD + ' logged drives across ' + sets.length + ' vehicle' + (sets.length === 1 ? '' : 's') + '.';
     } catch (e) { out.textContent = 'That file isn’t a Speed Coach backup.'; }
   }
 
@@ -1128,6 +1173,8 @@
   }
 
   // ------------------------------------------------------------ settings UI
+  const settingsShows = [];
+  function showSettings() { settingsShows.forEach(f => f()); }
   function initSettings() {
     document.querySelectorAll('.settings .row[data-key]').forEach(row => {
       const key = row.dataset.key, min = +row.dataset.min, max = +row.dataset.max, step = +row.dataset.step;
@@ -1138,16 +1185,103 @@
         settings[key] = Math.round(Math.max(min, Math.min(max, settings[key] + step * +b.dataset.d)) * 10) / 10;
         saveSettings(); show();
       }));
-      show();
+      settingsShows.push(show);
     });
     const vs = $('voiceSetting');
     const showVoice = () => { vs.textContent = settings.voice ? 'On' : 'Off'; vs.setAttribute('aria-pressed', String(settings.voice)); };
     vs.addEventListener('click', () => { settings.voice = !settings.voice; saveSettings(); showVoice(); });
-    showVoice();
+    settingsShows.push(showVoice);
     const ss = $('simSetting');
     const showSim = () => { ss.textContent = settings.simX + '×'; };
     ss.addEventListener('click', () => { settings.simX = settings.simX === 1 ? 4 : settings.simX === 4 ? 10 : 1; saveSettings(); showSim(); });
-    showSim();
+    settingsShows.push(showSim);
+    showSettings();
+  }
+
+  // ------------------------------------------------------------ vehicle menu
+  function vehicleStats(v) {
+    const get = name => store.get(garage.keyFor(v, name), []);
+    const routes = get('routes'), drives = get('drives'), avg = C.mpgAverage(drives);
+    return routes.length + ' route' + (routes.length === 1 ? '' : 's') + ' · ' + drives.length + ' logged drive' + (drives.length === 1 ? '' : 's') +
+      (avg ? ' · ' + avg.mpg.toFixed(1) + ' mpg avg' : '');
+  }
+
+  function renderVehChip() { $('vehName').textContent = vehicle.name; }
+
+  function openGarage() {
+    $('plan').hidden = true; $('garage').hidden = false;
+    $('garageStatus').textContent = '';
+    renderGarage();
+    window.scrollTo(0, 0);
+  }
+  function closeGarage() { $('garage').hidden = true; $('plan').hidden = false; }
+
+  function renderGarage() {
+    const ul = $('vehList'); ul.textContent = '';
+    const list = garage.list();
+    for (const v of list) {
+      const li = document.createElement('li'); li.className = 'vrow' + (v.id === vehicle.id ? ' current' : '');
+      const pick = document.createElement('button'); pick.type = 'button'; pick.className = 'vpick';
+      const t = document.createElement('b'); t.textContent = v.name;
+      const sp = document.createElement('span'); sp.textContent = (v.id === vehicle.id ? 'Driving now · ' : '') + vehicleStats(v);
+      pick.append(t, sp);
+      pick.addEventListener('click', () => useVehicle(v.id));
+      const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'vedit'; edit.textContent = 'Edit';
+      edit.setAttribute('aria-label', 'Rename or delete ' + v.name);
+      const panel = document.createElement('div'); panel.className = 'vpanel'; panel.hidden = true;
+      const inp = document.createElement('input'); inp.type = 'text'; inp.value = v.name; inp.setAttribute('aria-label', 'Vehicle name');
+      const save = document.createElement('button'); save.type = 'button'; save.className = 'chip'; save.textContent = 'Rename';
+      const del = document.createElement('button'); del.type = 'button'; del.className = 'chip end'; del.textContent = 'Delete';
+      del.disabled = list.length < 2;
+      if (list.length < 2) del.title = 'You need at least one vehicle';
+      save.addEventListener('click', () => {
+        const name = inp.value.trim(); if (!name) return;
+        const l = garage.list(), x = l.find(y => y.id === v.id); x.name = name; garage.save(l);
+        if (vehicle.id === v.id) { vehicle = x; renderVehChip(); }
+        renderGarage();
+      });
+      del.addEventListener('click', () => {
+        if (!del.dataset.armed) { del.dataset.armed = '1'; del.textContent = 'Tap again: deletes ' + v.name + ' and all its data'; return; }
+        deleteVehicle(v.id);
+      });
+      edit.addEventListener('click', () => { panel.hidden = !panel.hidden; if (!panel.hidden) inp.focus(); });
+      panel.append(inp, save, del);
+      li.append(pick, edit, panel);
+      ul.append(li);
+    }
+  }
+
+  function addVehicle(name) {
+    const list = garage.list();
+    if (list.some(v => v.name.trim().toLowerCase() === name.trim().toLowerCase())) {
+      $('garageStatus').textContent = 'You already have a vehicle called ' + name + '.'; return;
+    }
+    const v = { id: 'v' + Date.now().toString(36), name: name.trim(), created: Date.now() };
+    list.push(v); garage.save(list);
+    useVehicle(v.id);
+  }
+
+  function deleteVehicle(id) {
+    const list = garage.list(), v = list.find(x => x.id === id);
+    if (!v || list.length < 2) return;
+    for (const name of DATA_KEYS) { try { localStorage.removeItem(garage.keyFor(v, name)); } catch (e) { /* ignore */ } }
+    const rest = list.filter(x => x.id !== id);
+    garage.save(rest);
+    if (vehicle.id === id) useVehicle(rest[0].id, true);
+    else renderGarage();
+  }
+
+  /** Switch everything over to another vehicle's data. */
+  function useVehicle(id, stayInMenu) {
+    const v = garage.list().find(x => x.id === id);
+    if (!v) return;
+    vehicle = v; store.set('sc.vehicle', v.id);
+    loadSettings(); showSettings();
+    route = null; profile = null; limits = null; signals = []; active = null; dest = null;
+    $('routeCard').hidden = true; $('results').textContent = ''; setStatus('');
+    $('q').value = '';
+    renderVehChip(); renderRecent(); renderMyRoutes(); renderDriveLog();
+    if (stayInMenu) renderGarage(); else closeGarage();
   }
 
   function setVoiceBtn() { $('voiceBtn').textContent = settings.voice ? 'Voice on' : 'Voice off'; }
@@ -1194,6 +1328,13 @@
     if (drive.tracker && drive.trip) { drive.tracker.manual(Date.now(), drive.d); renderLightPill(); }
   });
   $('backupBtn').addEventListener('click', backup);
+  $('vehChip').addEventListener('click', openGarage);
+  $('garageBack').addEventListener('click', closeGarage);
+  $('addVehForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const name = $('newVeh').value.trim();
+    if (name) { $('newVeh').value = ''; addVehicle(name); }
+  });
   $('esSave').addEventListener('click', () => saveEnd(true));
   $('esSkip').addEventListener('click', () => {
     if (ending && ending.mode === 'new') saveEnd(false);     // keep the grade even without truck numbers
@@ -1221,10 +1362,11 @@
   $('installTip').hidden = !(iOS && !standalone);
 
   initSettings();
+  renderVehChip();
   renderRecent();
   renderMyRoutes();
   renderDriveLog();
 
   // Hooks for automated tests only.
-  window.__speedCoach = { drive, rec, lib, get route() { return route; }, get limits() { return limits; }, get active() { return active; }, get signals() { return signals; } };
+  window.__speedCoach = { drive, rec, lib, garage, get vehicle() { return vehicle; }, settings, get route() { return route; }, get limits() { return limits; }, get active() { return active; }, get signals() { return signals; } };
 })();

@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 <title>Speed Coach</title>
 </head>
 <body>
@@ -28,6 +28,7 @@
     <div>
       <h1>Speed Coach</h1>
       <p class="lede">Reads the hills and speed limits ahead, then shows the speed that saves gas.</p>
+      <button type="button" id="vehChip" class="vehchip" aria-label="Switch vehicle"><span>Driving</span> <b id="vehName">My vehicle</b> <span class="sw">Switch ›</span></button>
     </div>
   </header>
 
@@ -118,6 +119,22 @@
     <p>Suggestions only. Watch the road and follow posted signs. Speed limits come from OpenStreetMap and can be missing or wrong; “est.” means the app guessed from the road type.</p>
     <p>Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> · Routing: <a href="https://project-osrm.org">OSRM</a> · Elevation: Copernicus DEM GLO-90 via <a href="https://open-meteo.com">Open-Meteo</a></p>
   </footer>
+</main>
+
+<!-- ============================== VEHICLES ============================== -->
+<main id="garage" class="screen plan garage" hidden>
+  <header class="g-head">
+    <h1>Which vehicle?</h1>
+    <p class="lede">Each vehicle keeps its own routes, light history, drive log and settings.</p>
+  </header>
+  <ul id="vehList" class="vlist"></ul>
+  <form id="addVehForm" class="search" autocomplete="off">
+    <label for="newVeh" class="sr">New vehicle name</label>
+    <input id="newVeh" type="text" placeholder="Add a vehicle, e.g. Family SUV" enterkeyhint="done">
+    <button type="submit">Add</button>
+  </form>
+  <p id="garageStatus" class="status" role="status" aria-live="polite"></p>
+  <button id="garageBack" class="btn ghost" type="button">Back</button>
 </main>
 
 <!-- ============================== DRIVE ============================== -->
@@ -220,7 +237,7 @@
   </div>
 </div>
 
-<script src="core.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="core.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
