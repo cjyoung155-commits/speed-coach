@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 <title>Speed Coach</title>
 </head>
 <body>
@@ -46,7 +46,13 @@
     <button id="logMore" class="btn ghost" type="button" hidden>Show more</button>
   </section>
 
-  <h2 class="sub">Go somewhere else</h2>
+  <h2 class="sub">Go somewhere</h2>
+  <section id="homeBox" class="homebox">
+    <button type="button" id="homeBtn" class="homebtn" hidden>
+      <span class="hk">Home</span><b id="homeName"></b><small id="homeDetail"></small>
+    </button>
+    <p id="homeSetup" class="note homesetup" hidden>Tip: open your home address (from Recent or a search) and tap <b>Set as home</b>. Every vehicle will have it, including ones you add later.</p>
+  </section>
   <form id="searchForm" class="search" autocomplete="off">
     <label for="q" class="sr">Destination</label>
     <input id="q" type="search" placeholder="Where to? Address, town or place" enterkeyhint="search">
@@ -74,6 +80,7 @@
     <button id="startBtn" class="btn primary" type="button">Start drive</button>
     <button id="simBtn" class="btn ghost" type="button">Test drive (simulated)</button>
     <button id="saveRouteBtn" class="btn ghost" type="button">Save to My routes</button>
+    <button id="setHomeBtn" class="btn ghost" type="button" hidden>Set as home</button>
     <button id="deleteRouteBtn" class="btn ghost danger" type="button" hidden>Delete this route</button>
   </section>
 
@@ -237,7 +244,7 @@
   </div>
 </div>
 
-<script src="core.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="core.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

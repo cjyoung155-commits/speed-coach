@@ -66,6 +66,8 @@ await page.screenshot({ path: OUT + '/3-route.png', fullPage: true });
 check(/6\.2 mi/.test(await page.textContent('#stDist')), 'route card shows 6.2 mi');
 { const c = parseInt((await page.textContent('#stClimb')).replace(/,/g, ''), 10); check(c > 140 && c < 170, 'route card shows ~160 ft of climb: ' + c); }
 check(/60% from posted/.test(await page.textContent('#routeNote')), 'limits note: ' + await page.textContent('#routeNote'));
+check(await page.isVisible('#setHomeBtn') && (await page.textContent('#setHomeBtn')) === 'Set as home', 'a searched destination can be set as home');
+check(await page.isVisible('#homeSetup') && /Test Town Hardware/.test(await page.textContent('#recent')), 'searched destinations are still remembered under Recent');
 
 await page.click('#simBtn');
 const seen = {}; const modes = []; const shotFor = ['preclimb', 'climb', 'crest', 'descent', 'slowdown', 'turn', 'arrived'];
@@ -308,7 +310,8 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
   const snap = () => pg.evaluate(() => Object.fromEntries(['sc.routes', 'sc.trips', 'sc.drives', 'sc.settings', 'sc.recent'].map(k => [k, localStorage.getItem(k)])));
   const before = await snap();
   check((await pg.textContent('#vehName')) === 'Tacoma', 'existing data becomes the "Tacoma" and the app opens straight to it');
-  check(/Via Main/.test(await pg.textContent('#groups')) && /16\.8 mpg/.test(await pg.textContent('#driveLog')) && /Test Town Park/.test(await pg.textContent('#recent')), 'Tacoma still has its route, drive log and recent places');
+  check(/Via Main/.test(await pg.textContent('#groups')) && /16\.8 mpg/.test(await pg.textContent('#driveLog')), 'Tacoma still has its route and drive log');
+  check(await pg.isHidden('#homeBtn') && /Test Town Park/.test(await pg.textContent('#recent')), 'Tacoma keeps its recent places; no home set yet');
   await pg.screenshot({ path: OUT + '/v1-plan-chip.png' });
   await pg.click('#vehChip');
   await pg.waitForSelector('#garage:not([hidden])');
@@ -325,6 +328,21 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
   await pg.click('#vehList li:first-child .vpick');
   check((await pg.textContent('#vehName')) === 'Tacoma' && (await pg.textContent('.row[data-key="accelWarn"] output')) === '3.5', 'switching back brings back Tacoma and its settings');
   check(JSON.stringify(await snap()) === JSON.stringify(before), "Tacoma's saved data is byte-for-byte unchanged");
+  // Set home from a recent place in the Tacoma: every vehicle gets it, nothing else changes.
+  await ctx3.route(/project-osrm|routing\.openstreetmap/, osrmMock);
+  await ctx3.route(/overpass/, r => r.fulfill({ headers: cors, body: JSON.stringify(fx.overpass) }));
+  await ctx3.route(/open-meteo/, r => { const q = new URL(r.request().url()).searchParams, la = q.get('latitude').split(','), lo = q.get('longitude').split(',');
+    r.fulfill({ headers: cors, body: JSON.stringify({ elevation: la.map((x, i) => fx.elevAtPoint([+x, +lo[i]])) }) }); });
+  await ctx3.grantPermissions(['geolocation']); await ctx3.setGeolocation({ latitude: fx.START[0], longitude: fx.START[1], accuracy: 5 });
+  await pg.click('#recent li:first-child button');
+  await pg.waitForSelector('#setHomeBtn:not([hidden])', { timeout: 10000 });
+  await pg.click('#setHomeBtn');
+  check((await pg.textContent('#homeName')) === 'Test Town Park' && await pg.isHidden('#homeSetup') && (await pg.textContent('#setHomeBtn')) === 'Home set ✓', 'Set as home saves it');
+  check(JSON.stringify(await snap()) === JSON.stringify(before), 'setting home erases nothing (recent places, routes, trips, log, settings all unchanged)');
+  await pg.click('#vehChip'); await pg.click('#vehList li:nth-child(2) .vpick');
+  check((await pg.textContent('#vehName')) === 'Family SUV' && (await pg.textContent('#homeName')) === 'Test Town Park' && await pg.isVisible('#homeBtn'), 'the other vehicle has home too, without searching');
+  await pg.screenshot({ path: OUT + '/v3-home.png' });
+  await pg.click('#vehChip'); await pg.click('#vehList li:first-child .vpick');
   const suv = await pg.evaluate(() => window.__speedCoach.garage.list().find(v => v.name === 'Family SUV'));
   check(await pg.evaluate(id => JSON.parse(localStorage.getItem('sc.v.' + id + '.settings')).accelWarn, suv.id) === 3.5, "the SUV's setting change was saved under the SUV only");
   // Rename, then delete the SUV.

@@ -198,6 +198,17 @@ h2 { font-size: 20px; line-height: 1.2; margin: 0 0 12px; text-wrap: balance; }
 }
 .vpanel .chip:disabled { opacity: .4; }
 
+/* ------------------------------------------------------------ home */
+.homebox { margin-bottom: 12px; }
+.homebtn {
+  width: 100%; text-align: left; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center;
+  padding: 12px 14px; min-height: 60px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+}
+.homebtn .hk { grid-row: span 2; background: var(--green); color: #04150b; font-weight: 800; font-size: 13px; padding: 6px 10px; border-radius: 10px; }
+.homebtn b { font-size: 16px; }
+.homebtn small { color: var(--muted); font-size: 13px; line-height: 1.35; }
+.homesetup .note { margin: 0 2px 8px; }
+
 /* ------------------------------------------------------------ my routes */
 .myroutes { margin-bottom: 10px; }
 .myroutes > h2, h2.sub { font-size: 17px; margin: 6px 2px 10px; }

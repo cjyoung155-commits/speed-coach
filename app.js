@@ -117,25 +117,49 @@
     } finally { $('searchBtn').disabled = false; }
   }
 
-  function addPlaceButton(list, place) {
+  function addPlaceButton(list, place, onPick) {
     const li = document.createElement('li'), b = document.createElement('button');
     b.type = 'button';
     const t = document.createElement('b'); t.textContent = place.name;
     const s = document.createElement('span'); s.textContent = place.detail || '';
     b.append(t, s);
-    b.addEventListener('click', () => planTo(place));
+    b.addEventListener('click', () => (onPick || planTo)(place));
     li.append(b); list.append(li);
   }
 
+  // ------------------------------------------------------------ recent places (per vehicle) and home (shared)
+  const samePlace = (a, b) => !!(a && b && Math.abs(a.lat - b.lat) < 1e-4 && Math.abs(a.lon - b.lon) < 1e-4);
+  const getHome = () => store.get('sc.home', null);
+
   function renderRecent() {
-    const recent = store.get(vkey('recent'), []);
+    const home = getHome();
+    const recent = store.get(vkey('recent'), []).filter(p => !samePlace(p, home));
     const ul = $('recent').querySelector('ul'); ul.textContent = '';
     recent.forEach(p => addPlaceButton(ul, p));
     $('recent').hidden = !recent.length;
   }
   function remember(place) {
-    const recent = store.get(vkey('recent'), []).filter(p => !(Math.abs(p.lat - place.lat) < 1e-4 && Math.abs(p.lon - place.lon) < 1e-4));
+    const recent = store.get(vkey('recent'), []).filter(p => !samePlace(p, place));
     recent.unshift(place); store.set(vkey('recent'), recent.slice(0, 5)); renderRecent();
+  }
+
+  /** Home is the one destination every vehicle shares. Setting it changes nothing else. */
+  function setHome(place) {
+    store.set('sc.home', { name: place.name, detail: place.detail || '', lat: place.lat, lon: place.lon });
+    renderHome();
+  }
+  function renderHome() {
+    const h = getHome();
+    $('homeBtn').hidden = !h;
+    if (h) { $('homeName').textContent = h.name; $('homeDetail').textContent = h.detail || ''; }
+    $('homeSetup').hidden = !!h;
+    renderRecent();
+    if (!$('routeCard').hidden) updateSetHomeBtn();
+  }
+  function updateSetHomeBtn() {
+    const b = $('setHomeBtn'), h = getHome();
+    b.hidden = !!active || !dest || samePlace(h, dest);
+    b.textContent = h ? 'Make this my home instead' : 'Set as home';
   }
 
   // ------------------------------------------------------------ data loading
@@ -235,7 +259,7 @@
       const res = await loadAll(from, place, setStatus);
       route = res.r; profile = res.prof; limits = res.lim; signals = res.signals; active = null;
       loadNote = res.notes.join(' ');
-      remember(place);
+      if (!samePlace(place, getHome())) remember(place);
       setStatus('');
       showRouteCard();
     } catch (e) {
@@ -246,6 +270,7 @@
   function showRouteCard() {
     $('routeName').textContent = active ? active.name + ' → ' + active.dest : 'To ' + dest.name;
     $('saveRouteBtn').hidden = !!active;
+    updateSetHomeBtn();
     $('deleteRouteBtn').hidden = !active;
     $('deleteRouteBtn').textContent = 'Delete this route';
     delete $('deleteRouteBtn').dataset.armed;
@@ -1031,7 +1056,7 @@
       for (const name of DATA_KEYS) o[name] = store.get(garage.keyFor(v, name), name === 'settings' ? {} : []);
       return o;
     });
-    const data = JSON.stringify({ app: 'speed-coach', v: 3, at: Date.now(), vehicles });
+    const data = JSON.stringify({ app: 'speed-coach', v: 3, at: Date.now(), home: getHome(), vehicles });
     const name = 'speed-coach-backup-' + new Date().toISOString().slice(0, 10) + '.json';
     try {
       const file = new File([data], name, { type: 'application/json' });
@@ -1063,7 +1088,8 @@
         nR += merge('routes', src.routes); nT += merge('trips', src.trips); nD += merge('drives', src.drives);
       }
       garage.save(list);
-      renderMyRoutes(); renderDriveLog();
+      if (j.home && !getHome()) setHome(j.home);
+      renderMyRoutes(); renderDriveLog(); renderHome();
       out.textContent = 'Restored ' + nR + ' routes, ' + nT + ' trips and ' + nD + ' logged drives across ' + sets.length + ' vehicle' + (sets.length === 1 ? '' : 's') + '.';
     } catch (e) { out.textContent = 'That file isn’t a Speed Coach backup.'; }
   }
@@ -1280,7 +1306,7 @@
     route = null; profile = null; limits = null; signals = []; active = null; dest = null;
     $('routeCard').hidden = true; $('results').textContent = ''; setStatus('');
     $('q').value = '';
-    renderVehChip(); renderRecent(); renderMyRoutes(); renderDriveLog();
+    renderVehChip(); renderHome(); renderMyRoutes(); renderDriveLog();
     if (stayInMenu) renderGarage(); else closeGarage();
   }
 
@@ -1329,6 +1355,12 @@
   });
   $('backupBtn').addEventListener('click', backup);
   $('vehChip').addEventListener('click', openGarage);
+  $('homeBtn').addEventListener('click', () => { const h = getHome(); if (h) planTo(h); });
+  $('setHomeBtn').addEventListener('click', () => {
+    if (!dest) return;
+    setHome(dest);
+    const b = $('setHomeBtn'); b.hidden = false; b.textContent = 'Home set ✓';
+  });
   $('garageBack').addEventListener('click', closeGarage);
   $('addVehForm').addEventListener('submit', e => {
     e.preventDefault();
@@ -1363,7 +1395,7 @@
 
   initSettings();
   renderVehChip();
-  renderRecent();
+  renderHome();
   renderMyRoutes();
   renderDriveLog();
 
