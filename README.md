@@ -22,7 +22,7 @@ A phone web app that reads the hills and speed limits on your route and shows th
 
 The colors mean: **green** = on target, **white** = speed up gently, **amber** = ease off.
 
-**The small number under the goal** is where to be 4 seconds from now. It steps up gently toward the goal, in smaller steps on climbs, and it won't build speed you'd just brake away for a turn or lower limit ahead. When you need to slow down, it counts down instead. It hides when you're at the goal.
+**The small number under the goal** is where to be 4 seconds from now, based on the grade of the road you'll cover in those 4 seconds. Going up, it asks for the same engine effort on any grade. Each 1% of climb takes about 0.22 mph/s worth of that effort, so a 5% hill gets a step about half as big as level road, and gravity adds to the step going downhill. It won't build speed you'd just brake away for a turn or lower limit ahead, and that limit is stricter at the bottom of a hill. When you need to slow down, it counts down at the rate lifting off actually slows you on that grade: faster uphill, barely downhill. It hides when you're at the goal.
 
 **Your current speed (top right) turns red** with "easy on the gas" when you accelerate harder than about 3 mph per second (0–40 in ~15 sec). You can change that in Settings → Acceleration warning.
 

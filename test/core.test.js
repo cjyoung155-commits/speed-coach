@@ -92,9 +92,9 @@ t('turn: cue starts ~100 m before', () => {
 t('step speed: gentle ramp up on flat road', () => {
   const st = C.stepSpeed(at(1000, 15), 15, 3); assert.deepStrictEqual(st, { mph: 25, dir: 'up' });
 });
-t('step speed: smaller steps on a climb', () => {
+t('step speed: smaller steps on a climb (5% takes ~1.1 of the 2.4 mph/s)', () => {
   const s = at(2500, 15), st = C.stepSpeed(s, 15, 3);
-  assert(st.dir === 'up' && st.mph >= 18 && st.mph <= 20, JSON.stringify(st));
+  assert(st.dir === 'up' && st.mph === 20, JSON.stringify(st) + ' gAhead ' + s.gAhead);
   assert.strictEqual(C.speedState(15, s), 'under');
 });
 t('step speed: hidden when on target', () => { assert.strictEqual(C.stepSpeed(at(1000, 54), 54, 3), null); });
@@ -110,6 +110,22 @@ t('step speed: no building speed right before a turn', () => {
   assert.deepStrictEqual(C.stepSpeed(s, 20, 3), { mph: 30, dir: 'up' });
   const G = C.guide(s, 40, 3);
   assert.strictEqual(G.state, 'hold'); assert(/Slowing ahead in 500 ft/.test(G.msg), G.msg);
+});
+t('step speed looks at the grade of the road just ahead, both ways', () => {
+  const base = { target: 45, mode: 'cruise', slowAhead: [], dist: null };
+  const up = C.stepSpeed(Object.assign({ gNow: 0, gAhead: 6 }, base), 20, 3);      // hill starts within the next 4 s
+  const flat = C.stepSpeed(Object.assign({ gNow: 0, gAhead: 0 }, base), 20, 3);
+  const down = C.stepSpeed(Object.assign({ gNow: 0, gAhead: -2 }, base), 20, 3);
+  assert.deepStrictEqual([up.mph, flat.mph, down.mph], [24, 30, 31]);              // 6%: 2.4-1.3=1.1 mph/s; -2%: 2.4+0.4=2.8 capped at 2.7
+  const over = { target: 30, mode: 'cruise', slowAhead: [], dist: null };
+  const dUp = C.stepSpeed(Object.assign({ gAhead: 4 }, over), 45, 3), dFlat = C.stepSpeed(Object.assign({ gAhead: 0 }, over), 45, 3), dDown = C.stepSpeed(Object.assign({ gAhead: -4 }, over), 45, 3);
+  assert(dUp.mph < dFlat.mph && dFlat.mph < dDown.mph, JSON.stringify([dUp, dFlat, dDown]));   // lifting off slows you most uphill
+  assert.deepStrictEqual([dUp.mph, dFlat.mph, dDown.mph], [38, 40, 44]);
+});
+t('a turn at the bottom of a hill: less speed is worth building', () => {
+  const sl = [{ dist: 200, mph: 15 }];
+  const capFlat = C.speedCap({ gAhead: 0, slowAhead: sl }), capDown = C.speedCap({ gAhead: -4, slowAhead: sl });
+  assert(capDown < capFlat - 8, capFlat + ' vs ' + capDown);
 });
 t('acceleration estimate', () => {
   const a = C.accelFrom([0, 1, 2, 3].map(t => ({ t, v: 10 + 3 * t })));

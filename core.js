@@ -386,6 +386,8 @@
     const prev = ctx.prevMode;
     const gNow = gradeAvg(prof, d - 60, d + 90);
     out.gNow = gNow;
+    // Grade over the road you'll cover in the next few seconds (for the 4-second number).
+    out.gAhead = gradeAvg(prof, d, d + Math.max(40, speed / MPS_TO_MPH * STEP_SECS + 20));
     const climbing = gNow >= (prev === 'climb' || prev === 'crest' ? CLIMB_OUT : CLIMB_IN);
     const descending = !climbing && gNow <= (prev === 'descent' || prev === 'momentum' ? DESC_OUT : DESC_IN);
     const scan = scanAhead(prof, d, climbing);
@@ -498,12 +500,17 @@
     return 'under';
   }
 
-  /** Highest speed worth having now, given turns and lower limits ahead (mph). */
+  const G_ACC = 9.81;    // m/s²
+  /** Pull of gravity along the road (m/s²): positive uphill (slows you), negative downhill. */
+  function gravityAlong(s) { const g = s.gAhead != null ? s.gAhead : (s.gNow || 0); return G_ACC * g / 100; }
+
+  /** Highest speed worth having now, given turns and lower limits ahead (mph). Downhill it's harder to shed speed, so it's lower. */
   function speedCap(s) {
     let cap = Infinity;
+    const decel = Math.max(0.3, EASY_DECEL + gravityAlong(s));
     for (const c of (s.slowAhead || [])) {
       const vt = c.mph / MPS_TO_MPH;
-      cap = Math.min(cap, Math.sqrt(vt * vt + 2 * EASY_DECEL * Math.max(0, c.dist)) * MPS_TO_MPH);
+      cap = Math.min(cap, Math.sqrt(vt * vt + 2 * decel * Math.max(0, c.dist)) * MPS_TO_MPH);
     }
     return cap;
   }
@@ -526,17 +533,23 @@
       if (s.holdBelow && s.mode !== 'climb') return null;                       // slowing for a turn/limit: under is fine
       const top = Math.max(Math.min(goal, speedCap(s)), Math.min(goal, 5));
       if (speed >= top - 2) return null;                                        // more speed would just be braked away
-      const g = Math.max(0, s.gNow || 0);
-      const rate = Math.max(0.75, (accelLimit || 3) * 0.8 - 0.3 * g);           // mph per second
+      // Same engine effort on any grade: the gentle level-road ramp, minus what the climb ahead
+      // already takes (each 1% uphill ≈ 0.22 mph/s of acceleration's worth of work), plus what
+      // gravity gives you downhill. So it asks for less speed going up, more coming down.
+      const flat = (accelLimit || 3) * 0.8;                                     // mph per second on level road
+      const pull = gravityAlong(s) * MPS_TO_MPH;                                // mph per second
+      const rate = pull >= 0 ? Math.max(0.5, flat - pull) : Math.min((accelLimit || 3) * 0.9, flat - pull);
       return { mph: Math.round(Math.min(top, speed + rate * STEP_SECS)), dir: 'up' };
     }
     if (speed > goal + 2) {
-      let rate = COAST_DECEL * MPS_TO_MPH;                                      // ~1.2 mph per second
+      // Counting down: what lifting off does on this grade (slows you faster uphill, barely downhill),
+      // or faster if a turn or lower limit needs it.
+      let a = Math.max(0.15, COAST_DECEL + gravityAlong(s));                   // m/s²
       if (s.dist != null && s.dist > 1) {
         const vt = goal / MPS_TO_MPH;
-        rate = Math.max(rate, (vMs * vMs - vt * vt) / (2 * s.dist) * MPS_TO_MPH);
+        a = Math.max(a, (vMs * vMs - vt * vt) / (2 * s.dist));
       }
-      return { mph: Math.round(Math.max(goal, speed - rate * STEP_SECS)), dir: 'down' };
+      return { mph: Math.round(Math.max(goal, speed - a * MPS_TO_MPH * STEP_SECS)), dir: 'down' };
     }
     return null;
   }
