@@ -106,10 +106,12 @@ t('step speed: counts down into a turn', () => {
 });
 t('step speed: no building speed right before a turn', () => {
   const s = { target: 55, mode: 'cruise', gNow: 0, slowAhead: [{ dist: 150, mph: 15 }], dist: null };
-  assert.strictEqual(C.stepSpeed(s, 50, 3), null);           // at 50 with a turn 150 m out: don't build more
+  assert.deepStrictEqual(C.stepSpeed(s, 50, 3), { mph: 45, dir: 'down', lift: true });   // at 50 with a turn 150 m out: lift now
   assert.deepStrictEqual(C.stepSpeed(s, 20, 3), { mph: 30, dir: 'up' });
-  const G = C.guide(s, 40, 3);
-  assert.strictEqual(G.state, 'hold'); assert(/Slowing ahead in 500 ft/.test(G.msg), G.msg);
+  const G = C.guide(s, 39, 3);
+  assert.strictEqual(G.state, 'hold'); assert(/Slowing ahead in 500 ft — no need to speed up/.test(G.msg), G.msg);
+  const L = C.guide(s, 50, 3);
+  assert.strictEqual(L.state, 'over'); assert(/Slowing ahead in 500 ft — lift now and coast/.test(L.msg), L.msg);
 });
 t('step speed looks at the grade of the road just ahead, both ways', () => {
   const base = { target: 45, mode: 'cruise', slowAhead: [], dist: null };
@@ -120,12 +122,35 @@ t('step speed looks at the grade of the road just ahead, both ways', () => {
   const over = { target: 30, mode: 'cruise', slowAhead: [], dist: null };
   const dUp = C.stepSpeed(Object.assign({ gAhead: 4 }, over), 45, 3), dFlat = C.stepSpeed(Object.assign({ gAhead: 0 }, over), 45, 3), dDown = C.stepSpeed(Object.assign({ gAhead: -4 }, over), 45, 3);
   assert(dUp.mph < dFlat.mph && dFlat.mph < dDown.mph, JSON.stringify([dUp, dFlat, dDown]));   // lifting off slows you most uphill
-  assert.deepStrictEqual([dUp.mph, dFlat.mph, dDown.mph], [38, 40, 44]);
+  assert.deepStrictEqual([dUp.mph, dFlat.mph, dDown.mph], [37, 40, 44]);   // 4% up: 0.55+0.39 m/s² ≈ 2.1 mph/s → 45−8.4
 });
 t('a turn at the bottom of a hill: less speed is worth building', () => {
   const sl = [{ dist: 200, mph: 15 }];
   const capFlat = C.speedCap({ gAhead: 0, slowAhead: sl }), capDown = C.speedCap({ gAhead: -4, slowAhead: sl });
   assert(capDown < capFlat - 8, capFlat + ' vs ' + capDown);
+});
+t("Cody's scenario: limit 45, mid-climb, 33 mph", () => {
+  const sc = v => C.suggest({ route, profile: prof, limits, d: 2500, speed: v, settings: Object.assign({}, S, { floor: 10 }), override: 45, prevMode: 'climb' });
+  const s33 = sc(33), g33 = C.guide(s33, 33, 3);
+  assert.strictEqual(s33.mode, 'climb'); assert.strictEqual(s33.floor, 35); assert.strictEqual(s33.target, 42);
+  assert.strictEqual(g33.state, 'under'); assert.deepStrictEqual(g33.step, { mph: 35, dir: 'up' });   // only up to the floor
+  assert(/build gently to 35, then hold/.test(g33.msg), g33.msg);
+  assert(/^Building to 42 now: ~0\.\d oz more than holding$/.test(g33.cost), g33.cost);
+  const g37 = C.guide(sc(37), 37, 3);
+  assert.strictEqual(g37.state, 'hold'); assert.strictEqual(g37.step, null); assert(/hold steady, fine down to 35/.test(g37.msg), g37.msg);
+  assert(g37.cost && /oz more than holding/.test(g37.cost));
+  const g44 = C.guide(sc(46), 46, 3);
+  assert.strictEqual(g44.state, 'over'); assert.strictEqual(g44.cost, null);
+});
+t('climbing to a turn at the top: lift so the hill slows you, no brakes', () => {
+  const s = { target: 43, mode: 'climb', floor: 35, gNow: 3.7, gAhead: 3.7, climbLeft: 300, slowAhead: [{ dist: 100, mph: 15 }], dist: null };
+  const st = C.stepSpeed(s, 41, 3);
+  assert(st && st.dir === 'down' && st.lift && st.mph === 34, JSON.stringify(st));
+  const G = C.guide(s, 41, 3);
+  assert(/lift now, the hill will slow you/.test(G.msg) && G.state === 'over', G.msg);
+  assert.strictEqual(C.stepSpeed(Object.assign({}, s, { slowAhead: [{ dist: 150, mph: 15 }] }), 39, 3), null);   // 150 m out at 39: the hill can still do it
+  const c = C.climbCost(Object.assign({}, s, { slowAhead: [{ dist: 400, mph: 15 }] }), 33);
+  assert(/braked away ahead/.test(c), c);
 });
 t('acceleration estimate', () => {
   const a = C.accelFrom([0, 1, 2, 3].map(t => ({ t, v: 10 + 3 * t })));

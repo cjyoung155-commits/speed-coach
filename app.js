@@ -33,7 +33,7 @@
   let vehicle = ensureVehicles();
   const vkey = name => garage.keyFor(vehicle, name);
 
-  const DEFAULTS = { eco: 0, band: 5, fallback: 45, voice: true, simX: 4, accelWarn: 3 };
+  const DEFAULTS = { eco: 0, band: 5, fallback: 45, voice: true, simX: 4, accelWarn: 3, floor: 10 };
   const settings = {};
   function loadSettings() {
     for (const k of Object.keys(settings)) delete settings[k];
@@ -610,7 +610,7 @@
 
     const s = C.suggest({
       route, profile, limits, signals: currentLights(), d, speed: drive.speed, prevMode: drive.prevMode,
-      settings: { band: settings.band, eco: settings.eco, fallback: settings.fallback },
+      settings: { band: settings.band, eco: settings.eco, fallback: settings.fallback, floor: settings.floor },
       override: drive.override
     });
     drive.last = s;
@@ -686,6 +686,8 @@
     $('limitSrc').textContent = srcText;
     $('sign').className = 'sign' + (s.src === 'est' ? ' est' : s.src === 'default' ? ' unknown' : s.src === 'manual' ? ' manual' : '');
     $('msg').textContent = G.msg || '\u00a0';
+    $('costLine').textContent = G.cost || '';
+    $('costLine').hidden = !G.cost;
     $('ahead').textContent = s.ahead || '\u00a0';
     $('remain').textContent = fmtMi(Math.max(0, route.total - d)) + ' to go';
     const st = drive.step, sb = $('stepBox');

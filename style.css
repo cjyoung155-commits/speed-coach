@@ -145,6 +145,8 @@ h2 { font-size: 20px; line-height: 1.2; margin: 0 0 12px; text-wrap: balance; }
 .state-wait .t-num { color: #39424d; } .state-wait .t-hint { color: var(--muted); }
 
 .msg { text-align: center; font-size: 18px; font-weight: 600; margin: 12px 0 8px; min-height: 1.5em; text-wrap: balance; }
+.cost { text-align: center; color: var(--muted); font-size: 14px; margin: -4px 0 8px; }
+@media (orientation: landscape) and (max-height: 560px) { .cost { text-align: left; } }
 .ahead { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px 6px; }
 .ahead p { margin: 0 0 4px; font-size: 15px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ahead-fig { height: 92px; }

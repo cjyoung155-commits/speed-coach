@@ -15,14 +15,16 @@ A phone web app that reads the hills and speed limits on your route and shows th
 |---|---|
 | Flat road | Hold the limit (or a few mph under, if you set that in Settings) |
 | Hill coming within ~0.3 mi | Build up to the limit now, so momentum does some of the climbing |
-| Climbing | Steady throttle and let the speed sag a few mph. Don't chase it |
+| Climbing | Steady throttle and let the speed sag. It only asks for gas once you drop below your climb floor (10 under the limit by default), and then only up to that floor |
 | Near the top | Ease off early and let the truck roll over the crest |
 | Downhill | Off the gas and let it roll up to the limit |
 | Lower limit or a turn ahead | Slow down starting about 100 m (330 ft) before it |
 
 The colors mean: **green** = on target, **white** = speed up gently, **amber** = ease off.
 
-**The small number under the goal** is where to be 4 seconds from now, based on the grade of the road you'll cover in those 4 seconds. Going up, it asks for the same engine effort on any grade. Each 1% of climb takes about 0.22 mph/s worth of that effort, so a 5% hill gets a step about half as big as level road, and gravity adds to the step going downhill. It won't build speed you'd just brake away for a turn or lower limit ahead, and that limit is stricter at the bottom of a hill. When you need to slow down, it counts down at the rate lifting off actually slows you on that grade: faster uphill, barely downhill. It hides when you're at the goal.
+**The small number under the goal** is where to be 4 seconds from now, based on the grade of the road you'll cover in those 4 seconds. Going up, it asks for the same engine effort on any grade. Each 1% of climb takes about 0.22 mph/s worth of that effort, so a 5% hill gets a step about half as big as level road, and gravity adds to the step going downhill. It won't build speed you'd just brake away for a turn or lower limit ahead, and that limit is stricter at the bottom of a hill. When you need to slow down, it counts down at the rate lifting off actually slows you on that grade: faster uphill, barely downhill. It hides when you're at the goal. If the hill is about to slow you for a light, turn or lower limit anyway, it says **Lift off the gas** a little early and lets the climb do the braking.
+
+**On a climb**, a small gray line under the message shows what building back up to the goal would cost, compared with holding your speed: about how many ounces of extra gas, and whether most of that speed would just be braked away at the top. It's a rough estimate from the truck's weight, its drag and the length of the climb that's left. You can change the climb floor in Settings → Lowest on a climb (0 to 20 mph under the limit).
 
 **Your current speed (top right) turns red** with "easy on the gas" when you accelerate harder than about 3 mph per second (0–40 in ~15 sec). You can change that in Settings → Acceleration warning.
 

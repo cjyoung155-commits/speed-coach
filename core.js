@@ -369,7 +369,7 @@
   function suggest(ctx) {
     const route = ctx.route, prof = ctx.profile, d = ctx.d;
     const speed = Math.max(0, ctx.speed || 0);
-    const S = Object.assign({ band: 5, eco: 0, fallback: 45 }, ctx.settings || {});
+    const S = Object.assign({ band: 5, eco: 0, fallback: 45, floor: 10 }, ctx.settings || {});
     const lim = limitAt(route, ctx.limits, d);
     let base, src;
     if (ctx.override != null) { base = ctx.override; src = 'manual'; }
@@ -445,6 +445,9 @@
       const t = Math.max(5, cruise - sag);
       return Object.assign(out, {
         mode: 'climb', target: t, holdBelow: true,
+        // Lowest speed you're OK with on a climb: hold steady throttle down to here, only add gas below it.
+        floor: Math.max(5, Math.min(t, base - S.floor)),
+        climbLeft: scan.crest ? scan.crest.at : 800,
         msg: 'Climbing ' + fmtGrade(gNow) + ' — steady throttle, let it drop to ' + t,
         cue: 'Climbing. Steady throttle.'
       });
@@ -494,7 +497,7 @@
     if (s.mode === 'arrived') return 'on';
     if (Math.abs(diff) <= 2) return 'on';
     if (diff > 2) return 'over';
-    if (s.mode === 'climb') return diff >= -6 ? 'hold' : 'under';
+    if (s.mode === 'climb') return speed >= (s.floor != null ? s.floor : s.target - 6) - 1 ? 'hold' : 'under';
     if (s.mode === 'crest' || s.mode === 'descent' || s.mode === 'momentum') return 'hold';   // gravity's job
     if (s.holdBelow) return 'on';
     return 'under';
@@ -507,7 +510,8 @@
   /** Highest speed worth having now, given turns and lower limits ahead (mph). Downhill it's harder to shed speed, so it's lower. */
   function speedCap(s) {
     let cap = Infinity;
-    const decel = Math.max(0.3, EASY_DECEL + gravityAlong(s));
+    const grav = gravityAlong(s);
+    const decel = Math.max(0.3, (grav > 0 ? COAST_DECEL : EASY_DECEL) + grav);   // uphill: lifting off is enough, no brakes
     for (const c of (s.slowAhead || [])) {
       const vt = c.mph / MPS_TO_MPH;
       cap = Math.min(cap, Math.sqrt(vt * vt + 2 * decel * Math.max(0, c.dist)) * MPS_TO_MPH);
@@ -527,12 +531,20 @@
     speed = Math.max(0, speed || 0);
     const goal = s.target;
     const vMs = speed / MPS_TO_MPH;
+    const cap = speedCap(s);
+    // More speed than you can shed before the next turn or lower limit just by lifting off:
+    // lift now and let drag (and the hill, if climbing) slow you, instead of the brakes later.
+    if (speed <= goal + 2 && cap < goal - 2 && speed > cap + 2) {
+      const a = Math.max(0.15, COAST_DECEL + gravityAlong(s));
+      return { mph: Math.round(Math.max(cap, speed - a * MPS_TO_MPH * STEP_SECS)), dir: 'down', lift: true };
+    }
     if (speed < goal - 2) {
-      if (s.mode === 'climb' && speed >= goal - 6) return null;                 // a little sag on a climb is the plan
+      const floor = s.mode === 'climb' ? (s.floor != null ? s.floor : goal - 6) : null;
+      if (floor != null && speed >= floor - 1) return null;                     // on a climb above your floor: hold steady throttle
       if (s.mode === 'crest' || s.mode === 'descent' || s.mode === 'momentum') return null;   // let gravity do it
       if (s.holdBelow && s.mode !== 'climb') return null;                       // slowing for a turn/limit: under is fine
-      const top = Math.max(Math.min(goal, speedCap(s)), Math.min(goal, 5));
-      if (speed >= top - 2) return null;                                        // more speed would just be braked away
+      const top = Math.max(Math.min(goal, cap, floor != null ? floor : Infinity), Math.min(goal, 5));
+      if (speed >= top - (floor != null && top >= floor ? 1 : 2)) return null;  // more speed would just be braked away
       // Same engine effort on any grade: the gentle level-road ramp, minus what the climb ahead
       // already takes (each 1% uphill ≈ 0.22 mph/s of acceleration's worth of work), plus what
       // gravity gives you downhill. So it asks for less speed going up, more coming down.
@@ -573,12 +585,14 @@
         hint = over ? 'Lift off the gas' : on ? 'On target' : 'Let it roll'; msg = s.msg; break;
       case 'descent': case 'momentum':
         hint = over ? 'Ease off' : on ? 'On target' : 'Off the gas — let it roll'; msg = s.msg; break;
-      case 'climb':
+      case 'climb': {
+        const F = Math.round(s.floor != null ? s.floor : T - 6);
         if (over) { hint = 'Ease off'; msg = 'Climbing ' + g + ' — let it drop to ' + T; }
         else if (on) { hint = 'On target'; msg = 'Climbing ' + g + ' — hold a steady throttle'; }
-        else if (state === 'hold') { hint = 'Steady throttle'; msg = 'Climbing ' + g + ' — a little slower is fine'; }
-        else { hint = 'Speed up gently'; msg = 'Climbing ' + g + ' — build gently toward ' + T; }
+        else if (state === 'hold') { hint = 'Steady throttle'; msg = 'Climbing ' + g + ' — hold steady, fine down to ' + F; }
+        else { hint = 'Speed up gently'; msg = 'Climbing ' + g + ' — build gently to ' + F + ', then hold'; }
         break;
+      }
       case 'preclimb': {
         const lead = s.lead || 'Hill ahead';
         if (over) { hint = 'Ease off'; msg = lead + ' — ease back to ' + T; }
@@ -591,13 +605,38 @@
         else if (on) { hint = 'On target'; msg = 'Hold a steady speed'; }
         else { hint = 'Speed up gently'; msg = (speed < 5 ? 'Ease up gently to ' : 'Build gently to ') + T; }
     }
+    // Lift early: the speed you have would just be braked away at the turn or lower limit ahead.
+    if (step && step.lift) {
+      const near = (s.slowAhead || []).reduce((a, c) => (!a || c.dist < a.dist ? c : a), null);
+      state = 'over'; hint = 'Lift off the gas';
+      msg = 'Slowing ahead' + (near ? ' in ' + fmtDist(near.dist) : '') + ' — lift now' + ((s.gAhead || 0) >= 1.5 ? ', the hill will slow you' : ' and coast');
+    }
     // Under the goal, but a turn or lower limit is close enough that more speed would be braked away.
     if (state === 'under' && !step) {
       const near = (s.slowAhead || []).reduce((a, c) => (!a || c.dist < a.dist ? c : a), null);
       state = 'hold'; hint = 'Hold this speed';
       msg = 'Slowing ahead' + (near ? ' in ' + fmtDist(near.dist) : '') + ' — no need to speed up';
     }
-    return { state, hint, msg, step };
+    return { state, hint, msg, step, cost: s.mode === 'climb' && state !== 'over' && state !== 'on' ? climbCost(s, speed) : null };
+  }
+
+  // Rough vehicle numbers for the gas-cost line (a full-size pickup with a driver).
+  const MASS = 2050, CDA = 1.25, AIR = 1.05, ENGINE_EFF = 0.25, MJ_PER_OZ = 0.9375;   // kg, m², kg/m³ at ~4,300 ft, -, gasoline
+  /**
+   * On a climb: roughly how much more gas building to the goal now costs than holding speed
+   * to the top. Extra wind drag for the rest of the climb, plus the extra speed itself if a turn
+   * or lower limit soon after would brake it away. Returns a short line or null.
+   */
+  function climbCost(s, speed) {
+    const T = s.target;
+    if (T - speed < 4) return null;
+    const v0 = speed / MPS_TO_MPH, v1 = T / MPS_TO_MPH, left = Math.max(150, s.climbLeft || 500);
+    let joules = 0.5 * AIR * CDA * (v1 * v1 - v0 * v0) * left;
+    const slow = (s.slowAhead || []).find(c => c.dist <= left + 300);
+    if (slow) joules += 0.5 * MASS * (v1 * v1 - Math.max(v0, slow.mph / MPS_TO_MPH) ** 2);
+    const oz = joules / 1e6 / ENGINE_EFF / MJ_PER_OZ;
+    const shown = oz < 0.1 ? 'under 0.1' : '~' + oz.toFixed(1);
+    return 'Building to ' + Math.round(T) + ' now: ' + shown + ' oz more than holding' + (slow ? ', most of it braked away ahead' : '');
   }
 
   /** Acceleration (mph per second) from recent [{t: seconds, v: mph}] samples; null if too few. */
@@ -942,7 +981,7 @@
     routeFromPoints, routeNodeIds, buildSignals, nextSignal, stopTracker,
     minuteOfDay, isWeekend, passTime, lightWait, typicalSpeed, routeEstimate, recommend, splitPoint, liveCompare,
     packRoute, unpackRoute, fmtSec, seeded, FULL_TRIPS, MIN_TRIPS, gradeTracker, letterFor, mpgAverage,
-    gradePct, regrade, fullTrip, MPG_READY,
+    gradePct, regrade, fullTrip, MPG_READY, climbCost,
     SLOW_CUE_M, STEP_SECS
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 <title>Speed Coach</title>
 </head>
 <body>
@@ -94,6 +94,10 @@
       <div><b>Slowdown allowed on climbs</b><small>How far below the limit it lets you sag</small></div>
       <div class="stepper"><button type="button" data-d="-1" aria-label="less">−</button><output></output><button type="button" data-d="1" aria-label="more">+</button></div>
     </div>
+    <div class="row" data-key="floor" data-min="0" data-max="20" data-step="1">
+      <div><b>Lowest on a climb</b><small>mph under the limit you'll sag to on a hill before it asks for gas</small></div>
+      <div class="stepper"><button type="button" data-d="-1" aria-label="less">−</button><output></output><button type="button" data-d="1" aria-label="more">+</button></div>
+    </div>
     <div class="row" data-key="fallback" data-min="15" data-max="75" data-step="5">
       <div><b>Speed when the limit is unknown</b><small>Used only when the map has nothing</small></div>
       <div class="stepper"><button type="button" data-d="-1" aria-label="less">−</button><output></output><button type="button" data-d="1" aria-label="more">+</button></div>
@@ -170,6 +174,7 @@
     </div>
     <div class="d-side">
       <p class="msg" id="msg">&nbsp;</p>
+      <p class="cost" id="costLine" hidden></p>
       <div class="ahead">
         <p id="ahead">&nbsp;</p>
         <div class="fig ahead-fig"><canvas id="aheadProfile" aria-label="Elevation for the next mile and a quarter"></canvas></div>
@@ -244,7 +249,7 @@
   </div>
 </div>
 
-<script src="core.js?v=9"></script>
-<script src="app.js?v=9"></script>
+<script src="core.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
