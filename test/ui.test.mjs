@@ -37,6 +37,7 @@ function osrmMock(r) {
 await ctx.route(/project-osrm|routing\.openstreetmap/, osrmMock);
 await ctx.route(/overpass/, r => { calls.overpass++; r.fulfill({ headers: cors, body: JSON.stringify(fx.overpass) }); });
 await ctx.route(/open-meteo/, r => {
+  if (/\/v1\/forecast/.test(r.request().url())) return r.fulfill({ headers: cors, body: JSON.stringify({ current: { temperature_2m: 27.6 } }) });
   calls.elevation++;
   const u = new URL(r.request().url());
   const lats = u.searchParams.get('latitude').split(',').map(Number);
@@ -151,6 +152,7 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
   await ctx2.route(/project-osrm|routing\.openstreetmap/, osrmMock);
   await ctx2.route(/overpass/, r => r.fulfill({ headers: cors, body: JSON.stringify(fx.overpass) }));
   await ctx2.route(/open-meteo/, r => {
+    if (/\/v1\/forecast/.test(r.request().url())) return r.fulfill({ headers: cors, body: JSON.stringify({ current: { temperature_2m: 27.6 } }) });
     const q = new URL(r.request().url()).searchParams, la = q.get('latitude').split(',').map(Number), lo = q.get('longitude').split(',').map(Number);
     r.fulfill({ headers: cors, body: JSON.stringify({ elevation: la.map((x, i) => fx.elevAtPoint([x, lo[i]])) }) });
   });
@@ -197,6 +199,11 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
   check(st1.some(x => x.manual && Math.abs(x.light - 4000) < 60), 'the tapped stop at the unmapped light was logged');
   check((rA.extra || []).length === 1, 'the tapped light is remembered for next time: ' + JSON.stringify(rA.extra));
   check(/learning · 1 trip/.test(await pg.textContent('#groups')), 'My routes shows the route as learning with 1 trip');
+  await pg.waitForSelector('#endSheet:not([hidden])', { timeout: 5000 });
+  { const w = await pg.textContent('#esWhen'), p = await pg.textContent('#esPct'), mi = await pg.inputValue('#esMi');
+    check(/Recording drive — not graded/.test(p) && Math.abs(+mi - 6.2) < 0.3 && /28°F/.test(w), 'after saving a recording it asks for mpg too, with distance and outside temperature (' + mi + ' mi, ' + w.split(' · ')[2] + ')'); }
+  await pg.fill('#esMpg', '14'); await pg.click('#esSave');
+  await pg.waitForSelector('#endSheet', { state: 'hidden' });
   await pg.screenshot({ path: OUT + '/r4-saved.png', fullPage: true });
 
   // Add route B ("Via East") plus 8 same-time trips on each route; A waits 40 s at its 8000 m light, B 5 s at 6000 m.
@@ -204,7 +211,7 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
   const bData = C.packRoute(Bgeo, C.flatProfile(Bgeo.total), { segs: new Array(Bgeo.pts.length - 1).fill(null) }, [1500, 6000]);
   const now = Date.now();
   const mk = (id, total, waits, k) => { const n = new Date(now), t0 = new Date(n.getFullYear(), n.getMonth(), n.getDate() - 7 * k, n.getHours(), n.getMinutes()).getTime(), dur = total / 11 * 1000;
-    return { id: id + k, routeId: id, t0, fromD: 0, reached: total, tl: [[0, t0], [Math.round(total), t0 + dur]],
+    return { id: id + k, routeId: id, t0, fromD: 0, reached: total, tl: [[0, t0], [Math.round(total / 2), t0 + dur / 2], [Math.round(total), t0 + dur]],
       stops: Object.entries(waits).map(([L, w]) => ({ light: +L, t: t0, dur: w, manual: false, mapped: true })) }; };
   await pg.evaluate(({ rB, trips }) => {
     const L = window.__speedCoach.lib; L.saveRoutes(L.routes().concat([rB])); L.saveTrips(L.trips().concat(trips));
@@ -255,7 +262,7 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
   await pg.waitForSelector('#endSheet', { state: 'hidden' });
   const log1 = await pg.textContent('#driveLog');
   console.log('  ' + log1.replace(/\s+/g, ' ').trim().slice(0, 200));
-  check(/16\.8 mpg average over 1 drive/.test(log1) && /Via Main → Via East · work/i.test(log1) && /odo 85,123/.test(log1), 'drive log shows the drive with mpg, grade and odometer');
+  check(/To Work: 1\d\.\d mpg over 2 drives/i.test(log1) && /Via Main → Via East · work/i.test(log1) && /odo 85,123/.test(log1) && /28°F/.test(log1), 'drive log groups by destination and shows mpg, odometer and temperature');
   // A plain drive on Via East: its odometer is prefilled from the last one, and the route shows its average mpg.
   await pg.click('#groups .rlist li:nth-child(2) button');
   await pg.waitForSelector('#routeCard:not([hidden])');
@@ -271,7 +278,7 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
   await pg.waitForSelector('#endSheet', { state: 'hidden' });
   const rowsText = await pg.textContent('#groups');
   check(/Via East[^]*18\.2 mpg avg/.test(rowsText), 'saved route shows its average mpg');
-  check(/17\.\d mpg average over 2 drives/.test(await pg.textContent('#logSummary')), 'drive log averages mpg by distance: ' + await pg.textContent('#logSummary'));
+  check(/To Work: 1\d\.\d mpg over 3 drives/i.test(await pg.textContent('#logSummary')), 'drive log averages mpg by distance within a direction: ' + await pg.textContent('#logSummary'));
   await pg.screenshot({ path: OUT + '/r8-log.png', fullPage: true });
   // Edit a logged drive (fix a typo) and make sure nothing else moved.
   await pg.click('#logList li:first-child button');
@@ -280,8 +287,20 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
   await pg.fill('#esMpg', '18.4'); await pg.click('#esSave');
   check(/18\.4 mpg/.test(await pg.textContent('#logList')), 'edits are saved');
   const after = await pg.evaluate(() => ({ routes: JSON.stringify(window.__speedCoach.lib.routes().map(r => [r.id, r.name, r.dest, r.data.sig, r.total])), trips: window.__speedCoach.lib.trips().length, drives: window.__speedCoach.lib.drives().length }));
-  check(after.routes === before.routes && after.trips >= before.trips && after.drives === 2, 'saved routes and trips untouched by the drive log (' + before.trips + ' → ' + after.trips + ' trips, ' + after.drives + ' logged drives)');
+  check(after.routes === before.routes && after.trips >= before.trips && after.drives === 3, 'saved routes and trips untouched by the drive log (' + before.trips + ' → ' + after.trips + ' trips, ' + after.drives + ' logged drives)');
   const live = await pg.evaluate(ds => window.__speedCoach.lib.trips().filter(t => t.t0 >= ds - 1000 && t.t0 < ds + 60000), driveStart);
+  // Starting a route from its far end: warned, and the trip doesn't count as a full one.
+  await pg.click('#groups .rlist li:nth-child(2) button');
+  await pg.waitForSelector('#routeCard:not([hidden])');
+  const wrongStart = Date.now();
+  await pg.click('#startBtn');
+  for (let d = Bgeo.total - 600; d <= Bgeo.total - 300; d += 30) { await go(Bgeo, d); await pg.waitForTimeout(600); }
+  const ban = await pg.textContent('#banner');
+  check(/near the end of this route — wrong one\?/.test(ban) && await pg.isVisible('#banner'), 'starting a route at its far end shows a warning');
+  await pg.click('#endBtn');
+  if (await pg.isVisible('#endSheet')) await pg.click('#esSkip');
+  const wt = await pg.evaluate(ws => window.__speedCoach.lib.trips().filter(t => t.t0 >= ws - 1000), wrongStart);
+  check(wt.length === 0 || wt.every(t => t.fromD > Bgeo.total * 0.8), 'that trip starts where you were, so it can\'t count as a full trip: ' + JSON.stringify(wt.map(t => [Math.round(t.fromD), Math.round(t.reached)])));
   console.log('  live trips: ' + JSON.stringify(live.map(t => ({ route: t.routeId === 'routeB' ? 'B' : 'A', fromD: t.fromD, reached: Math.round(t.reached), stops: t.stops.map(s => s.light + ':' + s.dur) }))));
   check(live.some(t => t.routeId === rA.id && t.reached > 2800 && t.stops.some(s => s.light === 1500)), 'the part on Via Main was logged, with the light stop');
   check(live.some(t => t.routeId === 'routeB' && t.fromD > 2800), 'the part on Via East was logged from the split');
@@ -290,15 +309,25 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
 
 // ---------------------------------------------------------------- vehicles: existing data stays put, new vehicles start clean
 {
-  const ctx3 = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark' });
+  const ctx3 = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: 'dark',
+    geolocation: { latitude: fx.START[0], longitude: fx.START[1], accuracy: 5 }, permissions: ['geolocation'] });
+  await ctx3.route(/project-osrm|routing\.openstreetmap/, osrmMock);
+  await ctx3.route(/overpass/, r => r.fulfill({ headers: cors, body: JSON.stringify(fx.overpass) }));
+  await ctx3.route(/open-meteo/, r => { if (/\/v1\/forecast/.test(r.request().url())) return r.fulfill({ headers: cors, body: JSON.stringify({ current: { temperature_2m: 27.6 } }) });
+    const q = new URL(r.request().url()).searchParams, la = q.get('latitude').split(','), lo = q.get('longitude').split(',');
+    r.fulfill({ headers: cors, body: JSON.stringify({ elevation: la.map((x, i) => fx.elevAtPoint([+x, +lo[i]])) }) }); });
   const pg = await ctx3.newPage();
   pg.on('pageerror', e => errors.push('pageerror(3): ' + e.message));
   pg.on('console', m => { if (m.type() === 'error') errors.push('console(3): ' + m.text()); });
   // Data saved by the previous version: no vehicles yet.
   const A = C.buildRoute(fx.osrm.routes[0]);
+  // The same road driven the other way (to Home), saved when the map download failed: no limits, no lights.
+  const Arev = C.routeFromPoints(A.pts.slice().reverse(), { segPairs: A.segPairs.slice().reverse().map(p => [p[1], p[0]]) });
   const legacy = {
     'sc.routes': [{ id: 'r1', name: 'Via Main', dest: 'Work', savedAt: Date.now(), extra: [], total: 10000, start: A.pts[0], end: A.pts[A.pts.length - 1],
-      data: C.packRoute(A, C.flatProfile(A.total), { segs: new Array(A.pts.length - 1).fill(null) }, [1500, 8000]) }],
+      data: C.packRoute(A, C.flatProfile(A.total), { segs: new Array(A.pts.length - 1).fill(null) }, [1500, 8000]) },
+      { id: 'r2', name: 'Back Main', dest: 'Home', savedAt: Date.now(), extra: [1990, 6000], total: 10000, start: Arev.pts[0], end: Arev.pts[Arev.pts.length - 1],
+      data: C.packRoute(Arev, C.flatProfile(Arev.total), { segs: new Array(Arev.pts.length - 1).fill(null) }, []) }],
     'sc.trips': [{ id: 't1', routeId: 'r1', t0: Date.now() - 864e5, fromD: 0, reached: 10000, tl: [[0, Date.now() - 864e5], [10000, Date.now() - 864e5 + 900e3]], stops: [] }],
     'sc.drives': [{ id: 'd1', t0: Date.now() - 864e5, t1: Date.now() - 863e5, routeId: 'r1', name: 'Via Main · Work', gpsMi: 6.2, mi: 6.2, mpg: 16.8, odo: 85123, grade: { pct: 91, letter: 'A', graded: 600, secs: { on: 500, follow: 46, slow: 30, fast: 24, hard: 0 }, hardEvents: 0 } }],
     'sc.settings': { accelWarn: 3.5, voice: false },
@@ -307,6 +336,14 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
   await pg.goto('http://127.0.0.1:8765/index.html');
   await pg.evaluate(L => { localStorage.clear(); for (const [k, v] of Object.entries(L)) localStorage.setItem(k, JSON.stringify(v)); }, legacy);
   await pg.reload();
+  await pg.waitForFunction(() => /Downloaded the missing speed limits/.test(document.getElementById('status').textContent), null, { timeout: 8000 });
+  const fixedR2 = await pg.evaluate(() => JSON.parse(localStorage.getItem('sc.routes')).find(r => r.id === 'r2'));
+  check(JSON.stringify(fixedR2.data.sig) === '[2000]' || fixedR2.data.sig.length >= 1, 'a route saved without map data gets its lights downloaded: ' + JSON.stringify(fixedR2.data.sig));
+  check(fixedR2.data.lim.some(run => run[1] === 55) && JSON.stringify(fixedR2.extra) === '[6000]', 'and its speed limits; tapped lights now on the map are dropped (' + JSON.stringify(fixedR2.extra) + ')');
+  await pg.waitForTimeout(600);
+  const order = await pg.$$eval('#groups .group .eyebrow', els => els.map(e => e.textContent));
+  check(order[0] === 'To Work' && /To Home · you’re at the end of these routes/.test(order[1] || ''), 'routes that start where you are come first: ' + JSON.stringify(order));
+  check(/Grade A \(94%\)/.test(await pg.textContent('#logList')), 'older grades are re-scored with the new rule (91% → 94%)');
   const snap = () => pg.evaluate(() => Object.fromEntries(['sc.routes', 'sc.trips', 'sc.drives', 'sc.settings', 'sc.recent'].map(k => [k, localStorage.getItem(k)])));
   const before = await snap();
   check((await pg.textContent('#vehName')) === 'Tacoma', 'existing data becomes the "Tacoma" and the app opens straight to it');
@@ -315,7 +352,7 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
   await pg.screenshot({ path: OUT + '/v1-plan-chip.png' });
   await pg.click('#vehChip');
   await pg.waitForSelector('#garage:not([hidden])');
-  check(/Tacoma[^]*1 route · 1 logged drive · 16\.8 mpg avg/.test(await pg.textContent('#vehList')), 'vehicle menu shows each vehicle with its totals');
+  check(/Tacoma[^]*2 routes · 1 logged drive · 16\.8 mpg avg/.test(await pg.textContent('#vehList')), 'vehicle menu shows each vehicle with its totals');
   await pg.fill('#newVeh', 'Family SUV'); await pg.click('#addVehForm button');
   await pg.waitForSelector('#plan:not([hidden])');
   check((await pg.textContent('#vehName')) === 'Family SUV', 'adding a vehicle switches to it');
@@ -329,11 +366,6 @@ if (await page.isVisible('#endSheet')) await page.click('#esSkip');
   check((await pg.textContent('#vehName')) === 'Tacoma' && (await pg.textContent('.row[data-key="accelWarn"] output')) === '3.5', 'switching back brings back Tacoma and its settings');
   check(JSON.stringify(await snap()) === JSON.stringify(before), "Tacoma's saved data is byte-for-byte unchanged");
   // Set home from a recent place in the Tacoma: every vehicle gets it, nothing else changes.
-  await ctx3.route(/project-osrm|routing\.openstreetmap/, osrmMock);
-  await ctx3.route(/overpass/, r => r.fulfill({ headers: cors, body: JSON.stringify(fx.overpass) }));
-  await ctx3.route(/open-meteo/, r => { const q = new URL(r.request().url()).searchParams, la = q.get('latitude').split(','), lo = q.get('longitude').split(',');
-    r.fulfill({ headers: cors, body: JSON.stringify({ elevation: la.map((x, i) => fx.elevAtPoint([+x, +lo[i]])) }) }); });
-  await ctx3.grantPermissions(['geolocation']); await ctx3.setGeolocation({ latitude: fx.START[0], longitude: fx.START[1], accuracy: 5 });
   await pg.click('#recent li:first-child button');
   await pg.waitForSelector('#setHomeBtn:not([hidden])', { timeout: 10000 });
   await pg.click('#setHomeBtn');

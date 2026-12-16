@@ -200,7 +200,7 @@ for (let k = 1; k <= 10; k++) bPts.push([bPts[bPts.length - 1][0] + (endA[0] - b
 const B = Object.assign({ id: 'B', name: 'Route B', lights: [1500, 6000] }, C.routeFromPoints(bPts));
 function trip(r, startMs, waits) {
   const dur = r.total / 11 * 1000 + Object.values(waits).reduce((a, b) => a + b, 0) * 1000;
-  return { routeId: r.id, fromD: 0, reached: r.total, tl: [[0, startMs], [r.total, startMs + dur]],
+  return { routeId: r.id, fromD: 0, reached: r.total, tl: [[0, startMs], [r.total / 2, startMs + dur / 2], [r.total, startMs + dur]],
     stops: Object.entries(waits).filter(e => e[1] > 0).map(([L, w]) => ({ light: +L, t: startMs, dur: w })) };
 }
 const day = k => new Date(2026, 10, 2 + k, 7, 30).getTime();     // weekdays from Mon Nov 2, 2026
@@ -270,7 +270,7 @@ t('grade: following the coaching counts, hard launches and ignoring it do not', 
   run(5, 48, 'over', -1, false);        // easing off toward it: following
   run(10, 0, 'under', 0, false);        // stopped: not graded
   const r = G.result();
-  assert.strictEqual(r.graded, 100); assert.strictEqual(r.pct, 85); assert.strictEqual(r.letter, 'B'); assert.strictEqual(r.hardEvents, 1);
+  assert.strictEqual(r.graded, 100); assert.strictEqual(r.pct, 90); assert.strictEqual(r.letter, 'A'); assert.strictEqual(r.hardEvents, 1);   // too slow = half credit
   assert.deepStrictEqual(r.secs, { on: 60, follow: 25, slow: 10, fast: 0, hard: 5 });
 });
 t('grade: too short to grade', () => { const G = C.gradeTracker(); G.push(0, 30, { state: 'on' }, 0, false); G.push(30000, 30, { state: 'on' }, 0, false); assert.strictEqual(G.result().letter, null); });
@@ -278,5 +278,32 @@ t('average mpg is weighted by distance', () => {
   const a = C.mpgAverage([{ mi: 10, mpg: 20 }, { mi: 30, mpg: 10 }, { mi: 5 }, { mi: 0, mpg: 30 }]);
   assert.strictEqual(a.n, 2); assert(Math.abs(a.mpg - 40 / 3.5) < 1e-9, a.mpg);
   assert.strictEqual(C.mpgAverage([{ mi: 5 }]), null);
+});
+t('older grades are re-scored with the half-credit rule', () => {
+  const g = C.regrade({ pct: 50, letter: 'F', secs: { on: 11, follow: 39, slow: 48, fast: 1, hard: 1 }, hardEvents: 2, graded: 100 });
+  assert.strictEqual(g.pct, 74); assert.strictEqual(g.letter, 'C');
+  assert.strictEqual(C.regrade(null), null);
+});
+t('a stop at a turn is not counted toward the light after it', () => {
+  const man = [{ d: 0, type: 'depart', slow: null }, { d: 87, type: 'turn', modifier: 'left', slow: 15 }, { d: 221, type: 'turn', modifier: 'left', slow: 15 }];
+  const T = C.stopTracker([221, 1837], man);
+  T.push(0, 60, 20); T.push(1000, 80, 1); T.push(9000, 82, 8);          // stop sign at the turn (87 m): 8 s
+  T.push(20000, 200, 1); T.push(50000, 205, 9);                          // waiting at the light at 221 m: 30 s
+  const st = T.finish(60000);
+  assert.strictEqual(st.length, 1, JSON.stringify(st)); assert.strictEqual(st[0].light, 221); assert.strictEqual(st[0].dur, 30);
+  const T2 = C.stopTracker([221], []); T2.push(0, 80, 1); T2.push(8000, 82, 9);
+  assert.strictEqual(T2.finish(9000).length, 1);                         // without turn info it would have counted
+});
+t('a trip started at the far end of a route is not a full trip', () => {
+  assert.strictEqual(C.fullTrip({ fromD: 9404, reached: 9520, tl: [[9404, 0]] }, 9520), false);
+  assert.strictEqual(C.fullTrip({ fromD: 0, reached: 9520, tl: [[0, 0], [4000, 1], [9520, 2]] }, 9520), true);
+  assert.strictEqual(C.fullTrip({ reached: 9404, tl: [[9404, 0]] }, 9520), false);
+});
+t('picks by mpg once every route has 4+ mpg drives', () => {
+  const rec = C.recommend([A, B], tripsBy, now, 'x', { A: { mpg: 22.2, n: 4 }, B: { mpg: 19.9, n: 5 } });
+  assert.strictEqual(rec.kind, 'mpg'); assert.strictEqual(rec.pick, 'A');
+  assert(/Use Route A — about 2\.3 mpg better than Route B, even with 35 sec more at lights/.test(rec.text), rec.text);
+  assert.strictEqual(C.recommend([A, B], tripsBy, now, 'x', { A: { mpg: 22.2, n: 3 }, B: { mpg: 19.9, n: 5 } }).kind, 'best');
+  assert.strictEqual(C.recommend([A, B], tripsBy, now, 'x', { A: { mpg: 20.1, n: 4 }, B: { mpg: 19.9, n: 5 } }).pick, 'B');   // near-tie: lights decide
 });
 console.log(pass + ' passed');

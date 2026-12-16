@@ -40,8 +40,10 @@ Data saved before vehicles existed belongs to the first vehicle and stays where 
 
 1. Tap **Record a new route**, drive the way you normally go, then tap **Stop & save**. Give the route a name (like "Via Bangerter") and say where it goes (like "Work"). Routes with the same destination are compared against each other.
 2. Every time you drive a saved route, Speed Coach logs your stops at lights: where, what time and day, and how long you waited. It does this automatically at lights on the map. If it doesn't know about a light, a **Stopped at a light? Tap to log it** button appears while you're stopped, and it remembers that light for next time.
-3. For each destination, My routes picks the route with the **least expected time stopped at lights** for the current time of day and kind of day (weekday or weekend), like "Use Via East — about 30 sec less at lights around 7:32 AM."
+3. For each destination, My routes picks a route. Once every route has 4 or more drives with mpg entered, it picks the **best average mpg** ("Use Via 5600 — about 2.3 mpg better than Via Mt View"), unless the routes are within 0.5 mpg. Until then, or on a near-tie, it picks the **least expected time stopped at lights** for the current time of day and kind of day (weekday or weekend). Routes that start where you are show first. Ones you're already at the end of are dimmed and shown last.
 4. While you drive, before your routes split, it checks again using when you'll actually reach the split. If another route looks 15+ seconds better, a green tip says so. If you take the other route, it switches to that one without rerouting.
+
+A trip only counts as complete if you actually drove most of the route. Starting a route from its far end shows a "wrong one?" warning. A stop at a turn (like a stop sign) isn't counted as waiting at the light just after it. If a route was saved while the speed-limit and light download failed, the app retries the download the next time it opens.
 
 It needs about 8 trips per route at similar times before the picks mean much. Until then, it says "still learning," and about 1 day in 4 it suggests the route it knows least about.
 
@@ -51,11 +53,13 @@ The **light ahead** cue ("Light in 400 ft — be ready to coast") comes from tra
 
 ## End of a drive: grade and truck numbers
 
-When you arrive (or tap **End**), a summary shows your **grade**: the share of moving time you followed the coaching. That counts time on target, easing up or easing off toward the goal, sagging on climbs and rolling downhill. Being below the goal without building speed, being above it without easing off, and hard accelerations count against you. A is 90% and up, B is 80%, C is 70%, D is 60%. Time stopped isn't graded.
+When you arrive (or tap **End**), a summary shows your **grade**: the share of moving time you followed the coaching. That counts time on target, easing up or easing off toward the goal, sagging on climbs and rolling downhill. Being under the goal without building speed gets half credit, since it doesn't waste gas. Being above the goal without easing off, and hard accelerations, count against you. Older drives are re-scored with this rule. A is 90% and up, B is 80%, C is 70%, D is 60%. Time stopped isn't graded.
 
 Then enter the numbers from your truck's trip display: **distance** (prefilled from GPS), **average mpg**, and **odometer** (prefilled as your last odometer plus this drive). Reset the truck's trip meter at the start of each drive so its average covers just that drive. **Skip the numbers** still keeps the grade.
 
-The **Drive log** lists past drives with mpg, grade, distance and odometer. Tap one to fix a typo or delete it. The log's average mpg is weighted by distance. Once there are enough drives, it compares mpg on B-or-better drives against C-or-below. Each saved route also shows its own average mpg. Test drives show a grade but never save anything.
+The outside temperature is logged with each drive automatically, because cold mornings lower mpg on their own. After a route recording, it asks for mpg too.
+
+The **Drive log** lists past drives with mpg, grade, distance, temperature and odometer. Averages are shown separately for each destination (To Work, To Home and so on), because uphill vs downhill and morning vs afternoon change mpg far more than driving style. With 6 or more drives in one direction, it also compares the mpg of the higher-graded and lower-graded halves. Tap one to fix a typo or delete it. The log's averages are weighted by distance. Each saved route also shows its own average mpg. Test drives show a grade but never save anything.
 
 ## Where the data comes from
 

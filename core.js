@@ -623,9 +623,18 @@
    * A stop counts if a light (mapped or learned) is just ahead, or you tapped. Creeping up in a
    * queue at the same light is merged into one stop. stops: [{light (m), t (ms), dur (s), manual}]
    */
-  function stopTracker(lights) {
+  function stopTracker(lights, maneuvers) {
     const T = { stops: [], cur: null, lights: (lights || []).slice().sort((a, b) => a - b) };
-    const lightAt = d => { for (const L of T.lights) { if (L >= d - 40 && L <= d + 250) return L; if (L > d + 250) break; } return null; };
+    // Turns you'd stop for on their own (stop signs, ends of roads).
+    const turns = (maneuvers || []).filter(m => m.slow != null && m.type !== 'arrive' && m.type !== 'depart').map(m => m.d);
+    const turnBetween = (d, L) => turns.some(td => td >= d - 15 && td < L - 20);
+    const lightAt = d => {
+      for (const L of T.lights) {
+        if (L >= d - 40 && L <= d + 250 && !turnBetween(d, L)) return L;
+        if (L > d + 250) break;
+      }
+      return null;
+    };
     function close(t) {
       const c = T.cur; T.cur = null;
       const dur = (t - c.t0) / 1000;
@@ -720,17 +729,26 @@
   function fmtSec(s) { s = Math.round(s); return s < 60 ? s + ' sec' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' min'; }
   const FULL_TRIPS = 8, MIN_TRIPS = 3;
 
+  /** A trip that actually covered most of the route (not one started at the far end). */
+  function fullTrip(t, total) { return t.reached - (t.fromD || 0) >= total * 0.8 && (t.tl || []).length >= 3; }
+
+  const MPG_READY = 4;
   /**
-   * Pick between saved routes to the same place, by least expected time stopped at lights.
-   * routes: [{id, name, total, lights}], tripsBy: {id: trips}. While any route has fewer than
-   * 8 trips, about 1 in 4 days it suggests the least-driven route instead, to keep learning.
+   * Pick between saved routes to the same place. Once every route has 4+ drives with mpg,
+   * the best average mpg wins (light time breaks near-ties); until then, least expected time
+   * stopped at lights. routes: [{id, name, total, lights}], tripsBy: {id: trips},
+   * mpgBy: {id: {mpg, n}}. While any route has fewer than 8 trips, about 1 in 4 days it
+   * suggests the least-driven route instead, to keep learning.
    */
-  function recommend(routes, tripsBy, nowMs, seed) {
+  function recommend(routes, tripsBy, nowMs, seed, mpgBy) {
+    mpgBy = mpgBy || {};
     const rows = routes.map(r => {
       const trips = tripsBy[r.id] || [];
-      const full = trips.filter(t => t.reached >= r.total * 0.8).length;
+      const full = trips.filter(t => fullTrip(t, r.total)).length;
       const est = routeEstimate(r.lights, trips, 0, r.total, nowMs, typicalSpeed(trips));
-      return { id: r.id, name: r.name, trips: full, wait: est.wait, stops: est.stops, ready: full >= MIN_TRIPS };
+      const m = mpgBy[r.id];
+      return { id: r.id, name: r.name, trips: full, wait: est.wait, stops: est.stops, ready: full >= MIN_TRIPS,
+        mpg: m ? m.mpg : null, mpgN: m ? m.n : 0 };
     });
     if (rows.length === 1) return { pick: rows[0].id, kind: 'only', text: '', rows };
     const least = rows.slice().sort((a, b) => a.trips - b.trips)[0];
@@ -741,8 +759,18 @@
       return { pick: least.id, kind, rows,
         text: 'Try ' + least.name + ' — still learning it (' + least.trips + ' of ' + FULL_TRIPS + ' trips)' };
     }
-    const best = ready[0], next = ready[1], gain = next.wait - best.wait;
     const clock = new Date(nowMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (rows.every(r => r.mpgN >= MPG_READY)) {
+      const byMpg = rows.slice().sort((a, b) => b.mpg - a.mpg);
+      const top = byMpg[0], second = byMpg[1], diff = top.mpg - second.mpg;
+      if (diff >= 0.5) {
+        const more = top.wait - second.wait;
+        const lightNote = top.ready && second.ready && more >= 10 ? ', even with ' + fmtSec(more) + ' more at lights' : '';
+        return { pick: top.id, kind: 'mpg', rows, gain: diff,
+          text: 'Use ' + top.name + ' — about ' + diff.toFixed(1) + ' mpg better than ' + second.name + lightNote };
+      }
+    }
+    const best = ready[0], next = ready[1], gain = next.wait - best.wait;
     return { pick: best.id, kind: 'best', rows, gain,
       text: gain < 10 ? 'About even around ' + clock + ' — ' + best.name + ' by a hair'
         : 'Use ' + best.name + ' — about ' + fmtSec(gain) + ' less at lights around ' + clock };
@@ -813,11 +841,26 @@
     };
     G.result = () => {
       const s = G.secs, total = s.on + s.follow + s.slow + s.fast + s.hard;
-      if (total < 60) return { pct: null, letter: null, graded: total, secs: Object.assign({}, s), hardEvents: G.hardEvents };
-      const pct = Math.round((s.on + s.follow) / total * 100);
-      return { pct, letter: letterFor(pct), graded: Math.round(total), secs: Object.assign({}, s), hardEvents: G.hardEvents };
+      if (total < 60) return { pct: null, letter: null, graded: total, secs: Object.assign({}, s), hardEvents: G.hardEvents, v: 2 };
+      const pct = gradePct(s);
+      return { pct, letter: letterFor(pct), graded: Math.round(total), secs: Object.assign({}, s), hardEvents: G.hardEvents, v: 2 };
     };
     return G;
+  }
+
+  /**
+   * Grade % from time shares. Being under the goal doesn't waste gas, so "too slow" earns
+   * half credit; speeding and hard launches earn none.
+   */
+  function gradePct(s) {
+    const total = s.on + s.follow + s.slow + s.fast + s.hard;
+    return total > 0 ? Math.round((s.on + s.follow + 0.5 * s.slow) / total * 100) : null;
+  }
+  /** A stored grade, re-scored with today's rule (older drives were scored before "too slow" got half credit). */
+  function regrade(g) {
+    if (!g || !g.secs || g.pct == null) return g || null;
+    const pct = gradePct(g.secs);
+    return Object.assign({}, g, { pct, letter: letterFor(pct) });
   }
 
   /** Average mpg over drives, weighted by distance (total miles ÷ total gallons). */
@@ -886,6 +929,7 @@
     routeFromPoints, routeNodeIds, buildSignals, nextSignal, stopTracker,
     minuteOfDay, isWeekend, passTime, lightWait, typicalSpeed, routeEstimate, recommend, splitPoint, liveCompare,
     packRoute, unpackRoute, fmtSec, seeded, FULL_TRIPS, MIN_TRIPS, gradeTracker, letterFor, mpgAverage,
+    gradePct, regrade, fullTrip, MPG_READY,
     SLOW_CUE_M, STEP_SECS
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

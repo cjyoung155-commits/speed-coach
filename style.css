@@ -261,6 +261,10 @@ h2.sub { color: var(--muted); font-weight: 600; margin-top: 22px; }
 /* ------------------------------------------------------------ end-of-drive sheet + drive log */
 .drivelog > h2 { font-size: 17px; margin: 18px 2px 6px; }
 .drivelog .note { margin: 0 2px 4px; }
+.logsum p { margin: 0 0 6px; }
+.logsum b { color: var(--ink); }
+.group.faded { opacity: .62; }
+.group .pick.mpg { color: var(--green); }
 .grade { display: flex; align-items: center; gap: 16px; margin: 6px 0 12px; }
 .grade > b { font-size: 72px; line-height: 1; font-weight: 800; min-width: 64px; text-align: center; }
 .grade span { display: block; font-size: 18px; font-weight: 700; }

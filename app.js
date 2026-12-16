@@ -48,7 +48,8 @@
     overpass: ['https://overpass-api.de/api/interpreter',
                'https://overpass.kumi.systems/api/interpreter'],
     nominatim: 'https://nominatim.openstreetmap.org/search',
-    elevation: 'https://api.open-meteo.com/v1/elevation'
+    elevation: 'https://api.open-meteo.com/v1/elevation',
+    forecast: 'https://api.open-meteo.com/v1/forecast'
   };
 
   // ------------------------------------------------------------ app state
@@ -56,6 +57,7 @@
   let signals = [];          // traffic lights on the current route (m along it)
   let active = null;         // the saved route being shown or driven, or null for a searched route
   let lastPos = null;
+  let here = null;           // last known position, for putting the routes that start here first
 
   // ------------------------------------------------------------ helpers
   async function fetchJSON(url, opts, ms) {
@@ -70,6 +72,10 @@
 
   function setStatus(text, isErr) {
     const s = $('status'); s.textContent = text || ''; s.classList.toggle('err', !!isErr);
+  }
+
+  function locate() {
+    getPosition(10 * 60000).then(p => { here = p; renderMyRoutes(); }).catch(() => { /* fine without it */ });
   }
 
   function getPosition(maxAgeMs) {
@@ -200,6 +206,16 @@
     }
     await Promise.all([worker(), worker(), worker(), worker()]);
     return C.buildProfile(r.total, step, [].concat.apply([], out));
+  }
+
+  /** Outside temperature (°F) right now at a spot, or null. Logged with each drive. */
+  async function fetchTemp(p) {
+    try {
+      const j = await fetchJSON(API.forecast + '?latitude=' + p.lat.toFixed(3) + '&longitude=' + p.lon.toFixed(3) +
+        '&current=temperature_2m&temperature_unit=fahrenheit', null, 10000);
+      const t = j && j.current && j.current.temperature_2m;
+      return typeof t === 'number' ? Math.round(t) : null;
+    } catch (e) { return null; }
   }
 
   /** Road segments (for speed limits) and traffic-light nodes along the route. */
@@ -407,7 +423,8 @@
     trip: null, tracker: null, alts: [], tip: null, lastTipAt: 0, tripDone: false,
     // end-of-drive summary: grade, GPS distance, arrival
     sid: 0, t0: 0, grader: null, gpsM: 0, lastGood: null, maxD: 0, progD: null, arrivedAt: 0,
-    startLabel: '', switched: false, tripText: ''
+    startLabel: '', switched: false, tripText: '',
+    checkedStart: false, wrongEnd: false, tempF: null, tempAsked: false
   };
 
   async function keepAwake() {
@@ -436,7 +453,8 @@
       samples: [], accel: null, hard: false, hardCount: 0, step: null,
       trip: null, tracker: null, alts: [], tip: null, lastTipAt: 0, tripDone: false,
       sid: drive.sid + 1, t0: Date.now(), grader: C.gradeTracker(), gpsM: 0, lastGood: null, maxD: 0, progD: null, arrivedAt: 0,
-      startLabel: active ? active.name : '', switched: false, tripText: ''
+      startLabel: active ? active.name : '', switched: false, tripText: '',
+      checkedStart: false, wrongEnd: false, tempF: null, tempAsked: false
     });
     // On a saved route (and not a test drive), log stops at lights for this trip.
     if (active && !sim) beginTrip(0);
@@ -491,7 +509,8 @@
       : 'To ' + (dest ? dest.name : 'destination');
     const summary = {
       id: newId(), t0: drive.t0, t1: Date.now(), routeId: active && !drive.switched ? active.id : null, name,
-      gpsMi: Math.round(drive.gpsM / C.M_PER_MI * 10) / 10, grade: g, tripText: drive.tripText || ''
+      dest: active ? active.dest : (dest ? dest.name : null),
+      gpsMi: Math.round(drive.gpsM / C.M_PER_MI * 10) / 10, grade: g, tripText: drive.tripText || '', tempF: drive.tempF
     };
     const wasSim = !!drive.sim;
     drive.active = false;
@@ -555,6 +574,14 @@
       const tr = drive.trip, step = tr.lastD == null ? null : drive.d - tr.lastD;
       tr.lastD = drive.d;
       if (step != null && Math.abs(step) < 400) {
+        if (!tr.tl.length) {
+          // The trip starts where you actually are, so starting at the far end can't count as a full trip.
+          tr.fromD = drive.d; tr.reached = drive.d;
+          if (!drive.checkedStart) {
+            drive.checkedStart = true;
+            drive.wrongEnd = route.total > 1000 && drive.d > route.total * 0.5;
+          }
+        }
         drive.tracker.push(f.ts, drive.d, mph != null ? mph : drive.speed);
         tr.reached = Math.max(tr.reached, drive.d);
         if (!tr.tl.length || drive.d - tr.tl[tr.tl.length - 1][0] >= 200) tr.tl.push([Math.round(drive.d), f.ts]);
@@ -566,8 +593,9 @@
       showBanner(drive.rerouting ? 'Off route — finding a new route…' : 'Off route');
       if (!drive.sim) reroute(p);
     } else if (f.acc > 60) showBanner('Weak GPS signal');
-    else if (!drive.rerouting) showBanner('');
+    else if (!drive.rerouting) showBanner(drive.wrongEnd ? 'You’re near the end of this route — wrong one? Tap End and pick another.' : '');
 
+    if (!drive.tempAsked && !drive.sim) { drive.tempAsked = true; fetchTemp({ lat: f.lat, lon: f.lon }).then(t => { drive.tempF = t; }); }
     update();
   }
 
@@ -731,12 +759,23 @@
       if (!g) groups.push(g = { dest: r.dest, routes: [] });
       g.routes.push(r);
     }
-    const by = tripsByRoute(), now = Date.now();
+    const by = tripsByRoute(), now = Date.now(), drives = lib.drives();
     const seedBase = new Date(now).toDateString() + (new Date(now).getHours() < 12 ? 'am' : 'pm');
+    // Routes that start where you are come first; ones you're at the end of go last.
+    if (here) {
+      const near = (p, list) => Math.min.apply(null, list.map(x => C.haversine([here.lat, here.lon], x)));
+      for (const g of groups) {
+        g.dStart = near(here, g.routes.map(r => r.start));
+        g.atEnd = g.dStart > 800 && near(here, g.routes.map(r => r.end)) < 800;
+      }
+      groups.sort((a, b) => (a.atEnd - b.atEnd) || (a.dStart - b.dStart));
+    }
+    const mpgBy = {};
+    for (const r of routes) { const a = C.mpgAverage(drives.filter(x => x.routeId === r.id)); if (a) mpgBy[r.id] = { mpg: a.mpg, n: a.n }; }
     for (const g of groups) {
-      const rec = C.recommend(g.routes.map(lightsMeta), by, now, g.dest.toLowerCase() + seedBase);
-      const card = document.createElement('div'); card.className = 'card group';
-      const eb = document.createElement('p'); eb.className = 'eyebrow'; eb.textContent = 'To ' + g.dest;
+      const rec = C.recommend(g.routes.map(lightsMeta), by, now, g.dest.toLowerCase() + seedBase, mpgBy);
+      const card = document.createElement('div'); card.className = 'card group' + (g.atEnd ? ' faded' : '');
+      const eb = document.createElement('p'); eb.className = 'eyebrow'; eb.textContent = 'To ' + g.dest + (g.atEnd ? ' · you’re at the end of these routes' : '');
       card.append(eb);
       if (rec.text) { const p = document.createElement('p'); p.className = 'pick ' + rec.kind; p.textContent = rec.text; card.append(p); }
       const pick = g.routes.find(r => r.id === rec.pick) || g.routes[0];
@@ -752,8 +791,7 @@
         const sp = document.createElement('span');
         sp.textContent = (row.ready ? 'about ' + C.fmtSec(row.wait) + ' at lights now · ' + row.stops.toFixed(1) + ' stops · ' : 'learning · ') +
           (row.trips || 0) + ' trip' + (row.trips === 1 ? '' : 's') + ' · ' + fmtMi(r.total);
-        const avg = C.mpgAverage(lib.drives().filter(x => x.routeId === r.id));
-        if (avg) sp.textContent += ' · ' + avg.mpg.toFixed(1) + ' mpg avg';
+        if (mpgBy[r.id]) sp.textContent += ' · ' + mpgBy[r.id].mpg.toFixed(1) + ' mpg avg (' + mpgBy[r.id].n + ')';
         b.append(t, sp);
         b.addEventListener('click', () => { openSaved(r); $('routeCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
         li.append(b); ul.append(li);
@@ -794,6 +832,43 @@
     } catch (e) { /* try again next time */ }
   }
 
+  /** Saved with no speed limits and no lights at all: the map download failed when it was saved. */
+  function mapDataMissing(meta) {
+    const d = meta && meta.data;
+    return !!(d && d.pairs && !(d.sig && d.sig.length) && !(d.lim || []).some(run => run[1] > 0));
+  }
+  let repairing = false;
+  /** Quietly retry the speed-limit and light download for any saved route that's missing it. */
+  async function repairMapData() {
+    if (repairing) return;
+    const todo = lib.routes().filter(mapDataMissing);
+    if (!todo.length) return;
+    repairing = true;
+    const vid = vehicle.id, fixed = [];
+    for (const meta of todo) {
+      try {
+        const r = loadSavedData(meta).route;
+        const md = await fetchMapData(r);
+        const lim = C.buildLimits(r, md.ways), sig = C.buildSignals(r, md.signalIds);
+        if (!(lim.knownShare > 0) && !sig.length) continue;
+        if (vehicle.id !== vid) break;                       // switched vehicles meanwhile; try again later
+        const packed = C.packRoute(r, null, lim, sig);
+        const list = lib.routes(), m = list.find(x => x.id === meta.id);
+        if (!m) continue;
+        m.data.lim = packed.lim; m.data.sig = packed.sig;
+        // Lights you tapped that turn out to be on the map now are covered by the mapped ones.
+        m.extra = (m.extra || []).filter(L => !sig.some(S => Math.abs(S - L) < 80));
+        m.mapFixedAt = Date.now();
+        if (lib.saveRoutes(list)) { fixed.push(m.name); if (active && active.id === m.id) active = m; }
+      } catch (e) { /* no signal: try again next time the app opens */ }
+    }
+    repairing = false;
+    if (fixed.length && vehicle.id === vid) {
+      renderMyRoutes();
+      if (!$('status').textContent) setStatus('Downloaded the missing speed limits and traffic lights for ' + fixed.join(' and ') + '.');
+    }
+  }
+
   /** The other saved routes to the same place, with where each splits from this one. */
   function altsFor(meta) {
     const cur = loadSavedData(meta).route;
@@ -805,7 +880,7 @@
 
   function beginTrip(fromD) {
     drive.trip = { id: newId(), routeId: active.id, t0: Date.now(), fromD, reached: fromD, tl: [], stops: [] };
-    drive.tracker = C.stopTracker(lightsOf(active));
+    drive.tracker = C.stopTracker(lightsOf(active), loadSavedData(active).route.maneuvers);
     drive.tripDone = false;
   }
 
@@ -850,7 +925,7 @@
       route = u.route; profile = u.profile; limits = u.limits; signals = u.signals; active = meta;
       Object.assign(drive, { idx: sn.idx, d: sn.d, offCount: 0, dispD: null, scale: {}, prevMode: null, tip: null });
       if (drive.watchId != null) beginTrip(sn.d);
-      drive.switched = true;
+      drive.switched = true; drive.checkedStart = true; drive.wrongEnd = false;
       drive.alts = altsFor(meta);
       $('tipBar').hidden = true;
       return true;
@@ -875,10 +950,10 @@
   }
 
   // ------------------------------------------------------------ recording a route
-  const rec = { active: false, watchId: null, pts: [], taps: [], t0: 0, timer: null, dist: 0, last: null, speed: 0 };
+  const rec = { active: false, watchId: null, pts: [], taps: [], t0: 0, t1: 0, timer: null, dist: 0, last: null, speed: 0, tempF: null };
 
   function startRecording() {
-    Object.assign(rec, { active: true, pts: [], taps: [], t0: Date.now(), dist: 0, last: null, speed: 0 });
+    Object.assign(rec, { active: true, pts: [], taps: [], t0: Date.now(), t1: 0, dist: 0, last: null, speed: 0, tempF: null });
     $('plan').hidden = true; $('rec').hidden = false;
     $('recSpeed').textContent = '--'; $('recDist').textContent = '0.0 mi'; $('recTime').textContent = '0:00'; $('recTaps').textContent = '0';
     $('recLight').hidden = true;
@@ -902,6 +977,7 @@
       if (dt > 0.3) v = C.haversine([rec.last.lat, rec.last.lon], [f.lat, f.lon]) / dt * MPH;
     }
     rec.speed = v == null ? rec.speed : rec.speed * 0.35 + v * 0.65;
+    if (!rec.last) fetchTemp({ lat: f.lat, lon: f.lon }).then(t => { rec.tempF = t; });
     rec.last = f;
     if (rec.note) $('recNote').textContent = rec.note;
     $('recSpeed').textContent = String(Math.round(rec.speed));
@@ -919,6 +995,7 @@
 
   function stopRecording() {
     rec.active = false;
+    rec.t1 = Date.now();
     if (rec.watchId != null) { navigator.geolocation.clearWatch(rec.watchId); rec.watchId = null; }
     clearInterval(rec.timer);
     if (drive.wakeLock) { drive.wakeLock.release().catch(() => {}); drive.wakeLock = null; }
@@ -965,7 +1042,7 @@
 
   /** Turn the recording itself into the route's first logged trip. */
   function tripFromTrace(meta, r, trace, taps) {
-    const T = C.stopTracker(lightsOf(meta));
+    const T = C.stopTracker(lightsOf(meta), r.maneuvers);
     const tl = [], tapList = taps.slice();
     let idx = null, reached = 0;
     for (const p of trace) {
@@ -1014,6 +1091,7 @@
         const b = await buildFromTrace(rec.pts);
         r = b.r; prof = b.prof; lim = b.lim; sig = b.signals;
         if (r.total > b.traceLen * 1.25) warn = ' The mapped route came out longer than your drive — check that it looks right.';
+        if (b.notes.length) warn += ' Speed limits or lights didn’t download; it will retry automatically.';
       } else { r = route; prof = profile; lim = limits; sig = signals; }
       meta.data = C.packRoute(r, prof, lim, sig);
       meta.total = Math.round(r.total);
@@ -1029,6 +1107,13 @@
       renderMyRoutes();
       openSaved(lib.routes().find(x => x.id === meta.id));
       setStatus('Saved “' + name + '”.' + (first ? ' Your drive counts as its first trip (' + first.stops.length + ' light stop' + (first.stops.length === 1 ? '' : 's') + ').' : '') + warn);
+      if (first && first.reached > 300) {
+        // The recording was a real drive too: log its mpg like any other.
+        const wait = first.stops.reduce((a, x) => a + x.dur, 0);
+        openEndSheet({ id: newId(), t0: rec.t0, t1: rec.t1 || Date.now(), routeId: meta.id, name: name + ' · ' + where, dest: where,
+          gpsMi: Math.round(rec.dist / C.M_PER_MI * 10) / 10, grade: null, recording: true, tempF: rec.tempF,
+          tripText: 'Route saved · ' + first.stops.length + ' light stop' + (first.stops.length === 1 ? '' : 's') + ' · ' + C.fmtSec(wait) + ' waiting' }, 'new');
+      }
     } catch (e) {
       $('svSave').disabled = false;
       st.classList.add('err');
@@ -1105,14 +1190,14 @@
   }
   function gradeBreakdown(g) {
     const s = g.secs, tot = s.on + s.follow + s.slow + s.fast + s.hard || 1, p = v => Math.round(v / tot * 100) + '%';
-    return 'On target ' + p(s.on) + ' · Easing toward it ' + p(s.follow) + ' · Too slow ' + p(s.slow) + ' · Too fast ' + p(s.fast) +
+    return 'On target ' + p(s.on) + ' · Easing toward it ' + p(s.follow) + ' · Too slow ' + p(s.slow) + ' (half credit) · Too fast ' + p(s.fast) +
       ' · ' + g.hardEvents + ' hard acceleration' + (g.hardEvents === 1 ? '' : 's');
   }
 
   function openEndSheet(entry, mode) {
     ending = { entry, mode };
-    const g = entry.grade;
-    $('esWhen').textContent = fmtDay(entry.t0) + ' · ' + fmtClock(entry.t0) + ' · ' + entry.name;
+    const g = C.regrade(entry.grade);
+    $('esWhen').textContent = fmtDay(entry.t0) + ' · ' + fmtClock(entry.t0) + (entry.tempF != null ? ' · ' + entry.tempF + '°F' : '') + ' · ' + entry.name;
     $('esTitle').textContent = mode === 'sim' ? 'Test drive grade' : mode === 'edit' ? 'Logged drive' : 'Drive summary';
     const L = $('esLetter');
     if (g && g.letter) {
@@ -1121,8 +1206,8 @@
       $('esBreak').textContent = gradeBreakdown(g);
     } else {
       L.textContent = '–'; L.style.color = '';
-      $('esPct').textContent = 'Too short to grade';
-      $('esBreak').textContent = 'Grades need at least a minute of driving.';
+      $('esPct').textContent = entry.recording ? 'Recording drive — not graded' : 'Too short to grade';
+      $('esBreak').textContent = entry.recording ? 'Coaching and grades start on your next drive of this route.' : 'Grades need at least a minute of driving.';
     }
     $('esTrip').textContent = entry.tripText || '';
     $('esTrip').hidden = !entry.tripText;
@@ -1168,18 +1253,47 @@
   function closeEndSheet() { $('endSheet').hidden = true; ending = null; }
 
   let logShown = 10;
+  /** Which destination a logged drive went to (older entries didn't store it). */
+  function driveDest(e) {
+    if (e.dest) return e.dest;
+    const r = lib.routes().find(x => x.id === e.routeId);
+    if (r) return r.dest;
+    const name = e.name || '', i = name.lastIndexOf(' · ');
+    if (i >= 0) return name.slice(i + 3);
+    if (/^To /.test(name)) return name.slice(3);
+    return 'Other';
+  }
   function renderDriveLog() {
     const all = lib.drives().slice().sort((a, b) => b.t1 - a.t1);
     $('driveLog').hidden = !all.length;
     if (!all.length) return;
-    const avg = C.mpgAverage(all);
-    const graded = all.filter(x => x.grade && x.grade.pct != null);
-    const avgPct = graded.length ? Math.round(graded.reduce((a, x) => a + x.grade.pct, 0) / graded.length) : null;
-    let line = (avg ? avg.mpg.toFixed(1) + ' mpg average over ' + avg.n + ' drive' + (avg.n === 1 ? '' : 's') : 'No mpg entered yet') +
-      (avgPct != null ? ' · average grade ' + C.letterFor(avgPct) + ' (' + avgPct + '%)' : '') + '.';
-    const good = C.mpgAverage(graded.filter(x => x.grade.pct >= 80)), weak = C.mpgAverage(graded.filter(x => x.grade.pct < 70));
-    if (good && weak && good.n >= 3 && weak.n >= 3) line += ' Graded B or better: ' + good.mpg.toFixed(1) + ' mpg. C or below: ' + weak.mpg.toFixed(1) + ' mpg.';
-    $('logSummary').textContent = line;
+    // mpg is only comparable within one direction (uphill to work vs downhill home, cold mornings...),
+    // so the summary is per destination.
+    const groups = [];
+    for (const e of all) {
+      const d = driveDest(e);
+      let g = groups.find(x => sameDest(x.dest, d));
+      if (!g) groups.push(g = { dest: d, list: [] });
+      g.list.push(e);
+    }
+    groups.sort((a, b) => b.list.length - a.list.length);
+    const box = $('logSummary'); box.textContent = '';
+    for (const g of groups) {
+      const avg = C.mpgAverage(g.list);
+      const graded = g.list.map(x => C.regrade(x.grade)).filter(x => x && x.pct != null);
+      const avgPct = graded.length ? Math.round(graded.reduce((a, x) => a + x.pct, 0) / graded.length) : null;
+      const p = document.createElement('p');
+      const b = document.createElement('b'); b.textContent = (g.dest === 'Other' ? 'Other drives' : 'To ' + g.dest) + ': ';
+      p.append(b, (avg ? avg.mpg.toFixed(1) + ' mpg over ' + avg.n + ' drive' + (avg.n === 1 ? '' : 's') : 'no mpg yet') +
+        (avgPct != null ? ' · average grade ' + C.letterFor(avgPct) + ' (' + avgPct + '%)' : ''));
+      // Do better grades go with better mpg? Compare the higher- and lower-graded halves of this direction.
+      const both = g.list.filter(x => x.mpg > 0 && x.mi > 0 && x.grade && x.grade.secs).map(x => Object.assign({}, x, { gp: C.regrade(x.grade).pct })).sort((a, b) => b.gp - a.gp);
+      if (both.length >= 6) {
+        const half = Math.floor(both.length / 2), hi = C.mpgAverage(both.slice(0, half)), lo = C.mpgAverage(both.slice(-half));
+        p.append(document.createElement('br'), 'Higher-graded half: ' + hi.mpg.toFixed(1) + ' mpg · lower-graded half: ' + lo.mpg.toFixed(1) + ' mpg');
+      }
+      box.append(p);
+    }
     const ul = $('logList'); ul.textContent = '';
     for (const e of all.slice(0, logShown)) {
       const li = document.createElement('li'), b = document.createElement('button'); b.type = 'button';
@@ -1187,8 +1301,10 @@
       const sp = document.createElement('span');
       const bits = [];
       bits.push(e.mpg != null ? e.mpg + ' mpg' : 'no mpg');
-      bits.push(e.grade && e.grade.letter ? 'Grade ' + e.grade.letter + ' (' + e.grade.pct + '%)' : 'not graded');
+      const gr = C.regrade(e.grade);
+      bits.push(gr && gr.letter ? 'Grade ' + gr.letter + ' (' + gr.pct + '%)' : e.recording ? 'recording' : 'not graded');
       bits.push((e.mi != null ? e.mi : e.gpsMi) + ' mi');
+      if (e.tempF != null) bits.push(e.tempF + '°F');
       if (e.odo != null) bits.push('odo ' + e.odo.toLocaleString());
       sp.textContent = bits.join(' · ');
       b.append(t, sp);
@@ -1307,6 +1423,7 @@
     $('routeCard').hidden = true; $('results').textContent = ''; setStatus('');
     $('q').value = '';
     renderVehChip(); renderHome(); renderMyRoutes(); renderDriveLog();
+    repairMapData();
     if (stayInMenu) renderGarage(); else closeGarage();
   }
 
@@ -1398,6 +1515,8 @@
   renderHome();
   renderMyRoutes();
   renderDriveLog();
+  locate();
+  repairMapData();
 
   // Hooks for automated tests only.
   window.__speedCoach = { drive, rec, lib, garage, get vehicle() { return vehicle; }, settings, get route() { return route; }, get limits() { return limits; }, get active() { return active; }, get signals() { return signals; } };
